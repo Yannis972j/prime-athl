@@ -2274,6 +2274,7 @@ function sanitizeCoachExercise(e) {
   const isCardio = e.groupType === 'cardio' || style === 'CARDIO';
   return {
     name: String(e.name || '').trim().slice(0, 120), muscle: e.muscle || '',
+    ...(e.dropSet ? { dropSet: true } : {}),
     brand: e.brand ? String(e.brand).slice(0, 60) : '',
     groupId: e.groupId ? String(e.groupId).slice(0, 40) : '',
     groupType: ['classic', 'superset', 'triset', 'cardio'].includes(e.groupType) ? e.groupType : 'classic',
@@ -2304,6 +2305,8 @@ function sanitizeCoachExercise(e) {
         // reps ci-dessus reste la somme des deux, pour que le volume/les stats existants
         // continuent de fonctionner sans rien changer ailleurs.
         ...(e.unilateral ? { repsL, repsR } : {}),
+        // Drop set : rang du palier dans la série (0 = départ, 1 = drop 1…).
+        ...(e.dropSet && (+s.dropStep || 0) >= 0 ? { dropStep: Math.max(0, Math.min(9, parseInt(s.dropStep) || 0)) } : {}),
         ...(logged ? { done: true } : {}),
         ...(isCardio && (+s.distance || 0) > 0 ? { distance: Math.max(0, Math.min(100000, Math.round(+s.distance) || 0)) } : {}),
         ...(s.note ? { note: String(s.note).slice(0, 200) } : {}),
@@ -2370,6 +2373,8 @@ app.post('/api/sessions', authRequired, accessActive, (req, res) => {
       // Exercice unilatéral (un bras/une jambe à la fois) : chaque série porte alors un côté
       // (G/D) pour distinguer les répétitions par membre plutôt qu'un total agrégé.
       ...(ex.unilateral ? { unilateral: true } : {}),
+      // Drop set (série dégressive) : chaque palier porte son rang (dropStep) — voir sanitizeCoachExercise.
+      ...(ex.dropSet ? { dropSet: true } : {}),
       // Champs cardio conservés en texte libre (pas coercés en nombre) : une plage Excel type
       // "4-5" ou "1h15" serait sinon tronquée en un simple nombre (voire réduite à 0 et donc
       // masquée par cardioHasVal). fixCardioVal/cardioHasVal les traitent déjà comme du texte.
@@ -2392,6 +2397,7 @@ app.post('/api/sessions', authRequired, accessActive, (req, res) => {
         // Unilatéral : G et D se renseignent sur la MÊME série — reps ci-dessus reste la somme
         // des deux, pour que le volume/les stats existants continuent de fonctionner tels quels.
         ...(ex.unilateral ? { repsL: Math.max(0, Math.min(200, parseInt(s.repsL) || 0)), repsR: Math.max(0, Math.min(200, parseInt(s.repsR) || 0)) } : {}),
+        ...(ex.dropSet ? { dropStep: Math.max(0, Math.min(9, parseInt(s.dropStep) || 0)) } : {}),
         note: s.note ? String(s.note).slice(0, 200) : undefined,
       })),
     };

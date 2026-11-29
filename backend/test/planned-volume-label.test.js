@@ -15,7 +15,7 @@ const dep = name => {
   for (; j < html.length; j++) { if (html[j] === '{') d++; if (html[j] === '}') { d--; if (!d) break; } }
   return html.slice(i, j + 1) + '\n';
 };
-const src = ['fixCardioVal', 'cardioHasVal', 'fixCardioDuree', 'cardioDureeLabel', 'fmtHoldDuration', 'isSideHoldEx', 'seriesCount', 'seriesLabel', 'plannedVolumeLabel'].map(dep).join('');
+const src = ['fixCardioVal', 'cardioHasVal', 'fixCardioDuree', 'cardioDureeLabel', 'fmtHoldDuration', 'isSideHoldEx', 'isDropSet', 'dropSteps', 'seriesCount', 'seriesLabel', 'plannedVolumeLabel'].map(dep).join('');
 const ctx = {}; vm.createContext(ctx); vm.runInContext(src + '\nthis.f = plannedVolumeLabel;', ctx);
 const f = ctx.f;
 const sets = (n, o = {}) => Array.from({ length: n }, () => ({ target: 10, ...o }));
@@ -44,4 +44,10 @@ test('toutes les listes de séances prévues passent par ce libellé', () => {
   const uses = html.match(/plannedVolumeLabel\(/g).length;
   assert.ok(uses >= 9, 'helper utilisé partout (' + uses + ')');
   assert.doesNotMatch(html, /\{nSets\|\|'\?'\}\{reps\?' × '\+reps:''\}/, 'ancien « 1 × 10 » de la fenêtre Séance prévue');
+});
+
+test('drop set : séries (et non paliers) × reps, avec le nombre de paliers', () => {
+  const paliers = Array.from({ length: 6 }, (_, i) => ({ target: 8, dropStep: i % 3 }));
+  assert.equal(f({ dropSet: true, repsStr: '8', sets: paliers }), '2×8 · drop ×3');
+  assert.equal(f({ repsStr: '8', sets: paliers.map(({ target }) => ({ target })) }), '6×8', 'sans dropSet : inchangé');
 });
