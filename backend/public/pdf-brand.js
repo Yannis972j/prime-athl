@@ -240,7 +240,7 @@
         if (i % 2 === 0) { fill(doc, C.card2); opacity(doc, 0.7); doc.rect(x0 - 1, yy - 0.2, uw + 2, rowH, 'F'); opacity(doc, 1); }
         if (s.top) { fill(doc, C.copper); doc.rect(x0 - 1, yy - 0.2, 1, rowH, 'F'); }
         var base = yy + 4.5;
-        font(doc, 9, true); ink(doc, C.copper); doc.text(String(i + 1), cxs[0], base, { align: 'center' });
+        font(doc, 9, true); ink(doc, C.copper); doc.text(String(s.lbl || (i + 1)), cxs[0], base, { align: 'center' });
         font(doc, 10, false); ink(doc, C.white); doc.text(dec(s.w) + ' kg', cxs[1], base, { align: 'center' });
         doc.text(String(s.r) + ' reps', cxs[2], base, { align: 'center' });
         font(doc, 10, true); ink(doc, s.top ? C.champ : C.dim); doc.text(num(s.v) + ' kg', cxs[3], base, { align: 'center' });
@@ -348,9 +348,12 @@
           model.kind = 'tiles'; model.tag = 'Gainage'; model.color = C.blue; model.rest = rest;
           model.tiles = [['Séries', String(ns)], ['Tenue par série', h.fmtHoldDuration(ex.holdSeconds)]];
         } else {
+          // Drop set : chaque palier est une ligne, libellée « 1 · Départ », « 1 · Drop 1 »…
+          var isDrop = !!ex.dropSet && (ex.sets || []).some(function (st) { return (+st.dropStep || 0) > 0; }), ser = 0;
           var sets = (ex.sets || []).map(function (st) {
-            var w = +st.weight || 0, r = +st.reps || 0;
-            return { w: w, r: r, v: w * r, note: st.note ? String(st.note) : '' };
+            var w = +st.weight || 0, r = +st.reps || 0, k = +st.dropStep || 0;
+            if (isDrop && k === 0) ser++;
+            return { w: w, r: r, v: w * r, note: st.note ? String(st.note) : '', lbl: isDrop ? ser + ' · ' + (k === 0 ? 'Départ' : 'Drop ' + k) : '' };
           });
           var best = -1, bi = -1;
           sets.forEach(function (st, i) { if (st.v > best) { best = st.v; bi = i; } });

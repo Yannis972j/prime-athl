@@ -829,7 +829,10 @@ function escapeHtml(s) {
 function parseRestDuration(str) {
   const s = String(str || '').trim();
   if (!s) return 90;
-  let m = s.match(/^(\d+)'(\d*)/);
+  // « 45'' » (deux apostrophes) = 45 SECONDES ; avant, l'apostrophe était lue comme des minutes (45 min = 2700 s).
+  let m = s.match(/^(\d+)\s*(?:''|"|″|”|’’)$/);
+  if (m) return parseInt(m[1]);
+  m = s.match(/^(\d+)'(\d*)/);
   if (m) return parseInt(m[1]) * 60 + (m[2] ? parseInt(m[2]) : 0);
   m = s.match(/^(\d+)\s*min\s*(\d*)/i);
   if (m) return parseInt(m[1]) * 60 + (m[2] ? parseInt(m[2]) : 0);
@@ -876,7 +879,32 @@ function isSideHoldEx(ex) {
   const n = String(ex.name || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   return /lateral|unilat/.test(n);
 }
-function seriesCount(ex) { return ex && ex.sets ? ex.sets.length : 0; }
+// ── DROP SET (série dégressive) : une série = plusieurs paliers de charge enchaînés SANS repos
+// (départ → drop 1 → drop 2…). Modèle : exercice { dropSet:true } dont `sets` est la liste à plat des
+// paliers, chacun marqué dropStep (0 = départ, 1 = drop 1…). Chaque palier est une vraie série
+// (poids, reps, done) : volume, stats, historique et récap continuent de fonctionner sans changement.
+function isDropSet(ex) { return !!(ex && ex.dropSet && Array.isArray(ex.sets) && ex.sets.some(s => (s.dropStep || 0) > 0)); }
+function dropSteps(ex) { return isDropSet(ex) ? Math.max(...ex.sets.map(s => s.dropStep || 0)) + 1 : 1; }
+function dropStepOf(ex, i) { return isDropSet(ex) ? ((ex.sets[i] && ex.sets[i].dropStep) || 0) : 0; }
+// N° (0-based) de la série à laquelle appartient le palier i.
+function setSeries(ex, i) {
+  if (!isDropSet(ex)) return i;
+  let n = -1;
+  for (let j = 0; j <= i && j < ex.sets.length; j++) if ((ex.sets[j].dropStep || 0) === 0) n++;
+  return Math.max(0, n);
+}
+function dropStepLabel(k) { return k === 0 ? 'Départ' : 'Drop ' + k; }
+// « 1 · Départ », « 1 · Drop 1 »… (série classique : juste le numéro).
+function setTag(ex, i) { return isDropSet(ex) ? (setSeries(ex, i) + 1) + ' · ' + dropStepLabel(dropStepOf(ex, i)) : String(i + 1); }
+function seriesCount(ex) {
+  if (!ex || !ex.sets) return 0;
+  return isDropSet(ex) ? ex.sets.filter(s => (s.dropStep || 0) === 0).length : ex.sets.length;
+}
+// Nouvelle série d'un drop set : une série entière (tous les paliers) recopiée de la dernière, non faite.
+function newDropSeries(ex) {
+  const steps = dropSteps(ex), tail = ex.sets.slice(-steps);
+  return tail.map((st, k) => ({ ...st, reps: 0, done: false, dropStep: k, note: undefined }));
+}
 function seriesLabel(ex, rep) {
   return seriesCount(ex) + '×' + rep + (isSideHoldEx(ex) ? '/côté' : '');
 }
@@ -894,7 +922,7 @@ function plannedVolumeLabel(ex) {
   }
   if (ex.holdSeconds > 0) return seriesLabel(ex, fmtHoldDuration(ex.holdSeconds));
   const reps = ex.repsStr || (ex.sets && ex.sets[0] && (ex.sets[0].targetStr || ex.sets[0].target)) || '';
-  return (n || '?') + (reps ? '×' + reps : '');
+  return (n || '?') + (reps ? '×' + reps : '') + (isDropSet(ex) ? ' · drop ×' + dropSteps(ex) : '');
 }
 // ── Semaine de décharge (deload) : l'app calcule elle-même les valeurs allégées à partir des
 // valeurs normales du programme, sans dépendre d'une feuille "DECHARGE" dans l'Excel. Ajuste
@@ -922,7 +950,9 @@ function computeDeload(ex, wPct = DELOAD_WEIGHT_PCT, sPct = DELOAD_SETS_PCT) {
     return s.replace(/\d+(?:[.,]\d+)?/g, m => String(scaleVal(parseFloat(m.replace(',', '.')))));
   };
   const sets = ex.sets || [];
-  const nDeload = Math.max(1, Math.round(sets.length * sPct));
+  // Drop set : on allège par SÉRIES entières (jamais au milieu d'une chaîne de paliers).
+  const dSteps = isDropSet(ex) ? dropSteps(ex) : 1;
+  const nDeload = Math.max(1, Math.round((sets.length / dSteps) * sPct)) * dSteps;
   return {
     weightStr: scaleWeight(ex.weightStr),
     repsStr: ex.repsStr,
@@ -1221,11 +1251,17 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
         return s === 'jour' || s.startsWith('exerci') || s.startsWith('repeti');
       });
 
+      // Titre de bloc « JEUDI — ÉPAULES B · VOLUME… » (jour + séparateur + titre) : c'est un TITRE (le jour est
+      // repris par les lignes suivantes). Avant, il était ignoré et le jeudi gardait le titre du mercredi.
+      const DAY_TITLE_SEP = /^\s*[—–\-:·|]\s*\S/;
+      const isDayTitle = a => { const up = a.toUpperCase(); return DAYS.some(d => up.startsWith(d) && DAY_TITLE_SEP.test(up.slice(d.length))); };
+      const categoryTitle = a => isDayTitle(a) ? a.replace(/^\S+\s*[—–\-:·|]\s*/, '').trim() : a;
       const isCategoryRow = (row, colJour) => {
         const a = String(row[0]||'').trim();
         if (!a || a === '_') return false;
         const rest = row.slice(1).every(c => !String(c||'').trim() || String(c||'').trim() === '_');
         if (!rest) return false;
+        if (isDayTitle(a)) return true;
         return !DAYS.some(d => a.toUpperCase() === d || a.toUpperCase().startsWith(d+' '));
       };
 
@@ -1270,14 +1306,15 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
         };
 
         // Styles qui s'héritent sur les lignes suivantes (cellule fusionnée Excel)
-        const INHERITABLE = ['SUPERSET','TRISET','ABDOS','CARDIO'];
+        const INHERITABLE = ['SUPERSET','TRISET','ABDOS','CARDIO','DROPSET'];
         // "CIRCUIT"/"CIRCUITS" est un synonyme d'ABDOS (bloc circuit illimité, enchaîné sans
         // repos entre exercices) utilisé par certains coachs à la place du libellé ABDOS — sans
         // cet alias, seule la 1ère ligne du bloc porte le style "CIRCUIT" (non reconnu, donc pas
         // groupée, pas de chaînage), et les lignes suivantes de la cellule fusionnée retombent
         // en CLASSIQUE (CIRCUIT n'étant pas dans INHERITABLE) : le bloc entier se retrouvait
         // éclaté en exercices isolés au lieu du circuit voulu.
-        const normalizeStyle = s => s === 'TRI-SET' ? 'TRISET' : (s === 'CIRCUIT' || s === 'CIRCUITS') ? 'ABDOS' : s;
+        // « DROP SET » / « DROPSET » / « DÉGRESSIF » : série dégressive (paliers regroupés plus bas en UN exercice).
+        const normalizeStyle = s => s === 'TRI-SET' ? 'TRISET' : (s === 'CIRCUIT' || s === 'CIRCUITS') ? 'ABDOS' : /^(DROP[\s-]*SETS?|DEGRESSIFS?|DÉGRESSIFS?)$/.test(s) ? 'DROPSET' : s;
 
         const sheetData = {};
         const categoryData = {};
@@ -1300,10 +1337,47 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
         // suivantes de la cellule fusionnée, comme lastExplicitStyle/lastRestStr.
         let lastBlockLabel = null;
 
+        // Ajoute un exercice à son jour (ou à la Bibliothèque si le bloc n'a pas de jour) + à la vue par catégorie.
+        const pushExercise = exercise => {
+          if (currentDay) {
+            if (!sheetData[currentDay]) sheetData[currentDay] = {category:currentCategory, exercises:[]};
+            sheetData[currentDay].exercises.push(exercise);
+          } else {
+            // Bloc SANS jour (ex: séance "TERREVILLE" en tête de fichier, avant tout LUNDI…) :
+            // au lieu d'être ignoré, il devient une séance de la BIBLIOTHÈQUE (à démarrer quand on
+            // veut, sans calendrier). Collecté à part, clé = titre du bloc.
+            const dlKey = currentCategory || sheetName;
+            if (!daylessData[dlKey]) daylessData[dlKey] = {name:dlKey, category:currentCategory, exercises:[]};
+            daylessData[dlKey].exercises.push(exercise);
+          }
+          // Bibliothèque sans colonne JOUR : un bloc de catégorie = une séance
+          const catKey = currentCategory || sheetName;
+          if (!categoryData[catKey]) categoryData[catKey] = {category:currentCategory, exercises:[]};
+          categoryData[catKey].exercises.push({...exercise, id:uid(), sets:exercise.sets.map(s=>({...s}))});
+        };
+        // DROP SET : les lignes « départ / drop 1 / drop 2 » d'un même exercice sont regroupées en UN exercice
+        // dont chaque série enchaîne les paliers sans repos (le repos du DERNIER palier s'applique ensuite).
+        let dropAcc = null;
+        const DROP_SUFFIX = /\s*[—–\-:·]*\s*(?:d[ée]part|drop\s*\d*|palier\s*\d*|d[ée]gressi\w*)\b.*$/i;
+        const flushDrop = () => {
+          if (!dropAcc) return;
+          const acc = dropAcc; dropAcc = null;
+          const st = acc.steps;
+          if (st.length < 2) { pushExercise({...acc.first, style:'CLASSIQUE'}); return; } // un seul palier : exercice classique
+          const repsList = st.map(x => x.repsStr);
+          const sets = [];
+          for (let n = 0; n < acc.numSets; n++) st.forEach((x, k) => sets.push({weight:x.weight, reps:0, done:false, target:x.repsTarget, targetStr:x.repsStr, dropStep:k}));
+          const last = st[st.length - 1];
+          pushExercise({...acc.first, id:uid(), name:acc.base, style:'CLASSIQUE', dropSet:true,
+            weightStr: st.map(x => x.weightStr || String(x.weight)).join(' → '),
+            repsStr: repsList.every(r => r === repsList[0]) ? repsList[0] : repsList.join(' → '),
+            rest: last.restStr, restSeconds: last.restSecs, sets});
+        };
+
         rows.forEach((row, rowIdx) => {
           if (!row || row.every(c => !String(c||'').trim())) return;
-          if (isHeaderRow(row)) { detectCols(row); return; }
-          if (isCategoryRow(row, colJour)) { currentCategory = String(row[0]).trim(); lastMuscle = ''; lastBlockLabel = null; lastRepsTxt = ''; return; }
+          if (isHeaderRow(row)) { flushDrop(); detectCols(row); return; }
+          if (isCategoryRow(row, colJour)) { flushDrop(); currentCategory = categoryTitle(String(row[0]).trim()); lastMuscle = ''; lastBlockLabel = null; lastRepsTxt = ''; return; }
 
           // Lit le texte d'une cellule cardio en gérant les plages "4-5" auto-converties
           // en dates par Excel (serial 46146 = 4 mai → on reconstitue "4-5" en jour-mois).
@@ -1332,7 +1406,7 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
           if (!exName || exName === '_') return;
 
           const dayRaw = String(row[colJour]||'').trim().toUpperCase();
-          if (DAYS.includes(dayRaw)) { currentDay = dayRaw; lastSeriesCount = 3; lastExplicitStyle = 'CLASSIQUE'; lastRestStr = ''; lastBlockLabel = null; lastMuscle = ''; lastRepsTxt = ''; }
+          if (DAYS.includes(dayRaw)) { if (dayRaw !== currentDay) flushDrop(); currentDay = dayRaw; lastSeriesCount = 3; lastExplicitStyle = 'CLASSIQUE'; lastRestStr = ''; lastBlockLabel = null; lastMuscle = ''; lastRepsTxt = ''; }
 
           // Circuits numérotés ("CIRCUIT 1", "CIRCUIT 2"…) et échauffement : reconnus comme des
           // blocs de circuit DISTINCTS (chaînés comme un ABDOS, mais jamais fusionnés entre eux),
@@ -1454,23 +1528,17 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
             sets: Array.from({length:numSets}, () => ({weight, reps:0, done:false, target:repsTarget, targetStr:repsStr})),
           };
 
-          if (currentDay) {
-            if (!sheetData[currentDay]) sheetData[currentDay] = {category:currentCategory, exercises:[]};
-            sheetData[currentDay].exercises.push(exercise);
-          } else {
-            // Bloc SANS jour (ex: séance "TERREVILLE" en tête de fichier, avant tout LUNDI…) :
-            // au lieu d'être ignoré, il devient une séance de la BIBLIOTHÈQUE (à démarrer quand on
-            // veut, sans calendrier). Collecté à part, clé = titre du bloc.
-            const dlKey = currentCategory || sheetName;
-            if (!daylessData[dlKey]) daylessData[dlKey] = {name:dlKey, category:currentCategory, exercises:[]};
-            daylessData[dlKey].exercises.push(exercise);
+          if (styleVal === 'DROPSET') {
+            const base = (exName.replace(DROP_SUFFIX, '').replace(/[\s—–\-:·]+$/, '').trim()) || exName;
+            const step = {weight, weightStr, repsTarget, repsStr, restSecs, restStr};
+            if (dropAcc && dropAcc.base === base && dropAcc.day === (currentDay || '')) { dropAcc.steps.push(step); dropAcc.numSets = Math.max(dropAcc.numSets, numSets); }
+            else { flushDrop(); dropAcc = {base, day:currentDay || '', first:exercise, numSets, steps:[step]}; }
+            return;
           }
-
-          // Bibliothèque sans colonne JOUR : un bloc de catégorie = une séance
-          const catKey = currentCategory || sheetName;
-          if (!categoryData[catKey]) categoryData[catKey] = {category:currentCategory, exercises:[]};
-          categoryData[catKey].exercises.push({...exercise, id:uid(), sets:exercise.sets.map(s=>({...s}))});
+          flushDrop();
+          pushExercise(exercise);
         });
+        flushDrop();
 
         // Bibliothèque : toujours grouper par catégorie, jamais par jour de la semaine
         if (categoryFallback) {
@@ -2312,11 +2380,12 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
           // Libellé de circuit ("CIRCUIT 1", "ÉCHAUFFEMENT") conservé pour que le récap garde les circuits.
           ...(e.block?{block:e.block}:{}),
           ...(isUnilateralEx(e)?{unilateral:true}:{}),
+          ...(isDropSet(e)?{dropSet:true}:{}),
           ...(isAssistedEx(e)?{assisted:true}:{}),
           ...(e.style==='CARDIO'&&e.cardio?{cardio:e.cardio}:{}),
           ...(e.style!=='CARDIO'?{restSeconds:e.restSeconds||90}:{}),
           ...(e.style!=='CARDIO'&&e.holdSeconds?{holdSeconds:e.holdSeconds}:{}),
-          sets:e.style==='CARDIO'?e.sets.map(s=>({weight:s.weight||0,reps:s.reps||0,done:true,...(setDistanceM(s)>0?{distance:setDistanceM(s)}:{})})):e.sets.filter(s=>s.done).map(s=>({weight:s.weight,reps:s.reps,...(isUnilateralEx(e)?{repsL:s.repsL||0,repsR:s.repsR||0}:{}),...(s.note?{note:s.note}:{})})),
+          sets:e.style==='CARDIO'?e.sets.map(s=>({weight:s.weight||0,reps:s.reps||0,done:true,...(setDistanceM(s)>0?{distance:setDistanceM(s)}:{})})):e.sets.filter(s=>s.done).map(s=>({weight:s.weight,reps:s.reps,...(isDropSet(e)?{dropStep:s.dropStep||0}:{}),...(isUnilateralEx(e)?{repsL:s.repsL||0,repsR:s.repsR||0}:{}),...(s.note?{note:s.note}:{})})),
         })).filter(e=>e.style==='CARDIO'||e.sets.length>0),
       };
       if(rpe!=null)snap.rpe=rpe;
@@ -2831,6 +2900,13 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
         // Unilatéral : reps = somme G+D (le volume total et toutes les stats existantes
         // continuent de lire `reps` sans rien changer ailleurs dans l'app).
         if(j===si)return isUnilateralEx(e)?{...s,reps:(parseFloat(s.repsL)||0)+(parseFloat(s.repsR)||0),done:true}:{...s,done:true};
+        if(isDropSet(e)){
+          // DROP SET : palier suivant d'une même série = valeurs prévues conservées. À la fin d'une série, la
+          // série suivante est pré-remplie palier par palier avec ce qui vient d'être fait.
+          const dN=dropSteps(e);
+          if(!s.done&&j>si&&j<=si+dN&&dropStepOf(e,si)===dN-1){const src=e.sets[si-(dN-1)+(j-si-1)];if(src)return{...s,weight:src.weight,reps:src.reps};}
+          return s;
+        }
         if(j===si+1&&!s.done){
           // Pré-remplir la série suivante avec les valeurs validées
           const done=e.sets[si];
@@ -2842,6 +2918,8 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
     });
     setExercises(updatedExercises);
 
+    // DROP SET : entre deux paliers d'une même série, on enchaîne SANS repos (le repos part après le dernier palier).
+    if(isDropSet(ex)&&dropStepOf(ex,si)<dropSteps(ex)-1)return;
     // SUPERSET / TRISET / ABDOS : enchaîner sans repos jusqu'au dernier exo du bloc — un bloc
     // ABDOS (circuit de gainage/abdos illimité) est un circuit au même titre qu'un superset/triset,
     // il doit donc lui aussi passer à l'exercice suivant du bloc plutôt que de proposer un repos
@@ -2999,8 +3077,11 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
     const nextSetIdx=ex.sets.findIndex(s=>!s.done);
     const allExDone=nextSetIdx===-1;
     const set=allExDone?ex.sets[ex.sets.length-1]:ex.sets[nextSetIdx];
-    const setNumber=allExDone?ex.sets.length:(nextSetIdx+1);
-    const totalSetsEx=ex.sets.length;
+    const setNumber=allExDone?seriesCount(ex):(setSeries(ex,nextSetIdx)+1);
+    const totalSetsEx=seriesCount(ex);
+    const dropNow=isDropSet(ex)&&!allExDone;
+    const dropStepNow=dropNow?dropStepOf(ex,nextSetIdx):0;
+    const dropLastStep=dropNow&&dropStepNow===dropSteps(ex)-1;
     const isLastEx=currentEx>=exercises.length-1;
     const nextExHas=!isLastEx;
     const exDoneCount=exercises.filter(e=>e.sets.every(s=>s.done)).length;
@@ -3075,6 +3156,15 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
               <div style={{display:'inline-flex',alignItems:'center',gap:8,padding:'8px 18px',borderRadius:999,background:'rgba(var(--brand-rgb),0.12)',border:'1px solid rgba(var(--brand-rgb),0.35)'}}>
                 <span style={{fontSize:11,color:T.accent,fontWeight:700,letterSpacing:0.5,textTransform:'uppercase'}}>Série</span>
                 <span style={{fontSize:22,fontWeight:800,color:T.accent,fontVariantNumeric:'tabular-nums',lineHeight:1}}>{setNumber}<span style={{fontSize:14,color:T.textFaint,fontWeight:600}}>/{totalSetsEx}</span></span>
+              </div>
+            )}
+            {dropNow&&(
+              <div data-testid="drop-step-focus" style={{display:'flex',justifyContent:'center',marginTop:10}}>
+                <div style={{display:'inline-flex',alignItems:'center',gap:8,padding:'7px 16px',borderRadius:999,background:'rgba(224,112,32,0.14)',border:'1px solid rgba(224,112,32,0.45)'}}>
+                  <span style={{fontSize:14}}>🔻</span>
+                  <span style={{fontSize:12,fontWeight:800,color:'#E07020',letterSpacing:0.4,textTransform:'uppercase'}}>Drop set · {dropStepLabel(dropStepNow)}</span>
+                  <span style={{fontSize:11,color:T.textDim,fontWeight:600}}>{dropLastStep?'· puis repos':'· enchaîne sans repos'}</span>
+                </div>
               </div>
             )}
             {allExDone&&(
@@ -3456,7 +3546,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                         <div style={{width:22,height:22,borderRadius:11,background:T.accent,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
                           <Icon name="check" size={12} stroke="#fff" strokeWidth={3}/>
                         </div>
-                        <span style={{fontSize:10,color:T.textFaint,fontWeight:700,letterSpacing:0.3,flexShrink:0}}>S{i+1}</span>
+                        <span style={{fontSize:10,color:isDropSet(ex)&&dropStepOf(ex,i)>0?'#E07020':T.textFaint,fontWeight:700,letterSpacing:0.3,flexShrink:0}}>{isDropSet(ex)?'S'+setTag(ex,i):'S'+(i+1)}</span>
                         <div style={{flex:1,display:'flex',alignItems:'baseline',gap:3}}>
                           {ex.holdSeconds>0?(
                             <span style={{fontSize:19,fontWeight:700,color:T.textDim,fontVariantNumeric:'tabular-nums'}}>{isSideHoldEx(ex)?`D ${fmtHoldDuration(ex.holdSeconds)} · G ${fmtHoldDuration(ex.holdSeconds)}`:`${fmtHoldDuration(ex.holdSeconds)} tenues`}</span>
@@ -3488,6 +3578,13 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                     const suggestWeight=prev&&(s.weight||0)===0?prev.weight:null;
                     return(
                       <div key={i} style={{borderRadius:16,border:'1px solid rgba(var(--brand-rgb),0.28)',overflow:'hidden'}}>
+                        {isDropSet(ex)&&(
+                          <div data-testid="drop-step" style={{display:'flex',alignItems:'center',gap:8,padding:'6px 12px',background:'rgba(224,112,32,0.12)',borderBottom:'1px solid rgba(224,112,32,0.3)'}}>
+                            <span style={{fontSize:13}}>🔻</span>
+                            <span style={{fontSize:11,fontWeight:800,color:'#E07020',letterSpacing:0.4,textTransform:'uppercase'}}>Drop set · {dropStepLabel(dropStepOf(ex,i))}</span>
+                            <span style={{fontSize:10,color:T.textDim,fontWeight:600,flex:1,textAlign:'right'}}>{dropStepOf(ex,i)<dropSteps(ex)-1?'enchaîne sans repos':'puis repos'}</span>
+                          </div>
+                        )}
                         {/* Surcharge progressive hint */}
                         {prev&&(
                           <div style={{display:'flex',alignItems:'center',gap:8,padding:'5px 12px',background:'rgba(44,196,160,0.06)',borderBottom:'1px solid rgba(var(--brand-rgb),0.12)'}}>
@@ -3509,7 +3606,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                           <>
                           <div style={{padding:'6px 8px',display:'flex',alignItems:'center',gap:3}}>
                             <div style={{display:'flex',flexDirection:'column',alignItems:'center',flexShrink:0,width:20}}>
-                              <div style={{width:20,height:20,borderRadius:6,background:'linear-gradient(135deg,var(--brand),var(--brand2))',display:'flex',alignItems:'center',justifyContent:'center',fontSize:10,fontWeight:800,color:'#fff'}}>{i+1}</div>
+                              <div style={{width:20,height:20,borderRadius:6,background:'linear-gradient(135deg,var(--brand),var(--brand2))',display:'flex',alignItems:'center',justifyContent:'center',fontSize:10,fontWeight:800,color:'#fff'}}>{setSeries(ex,i)+1}</div>
                               {targetLabel&&<span style={{fontSize:7,color:T.textFaint,fontWeight:600,marginTop:1}}>{targetLabel}r</span>}
                             </div>
                             <button onClick={()=>updSet(currentEx,i,{weight:Math.max(0,(parseFloat(s.weight)||0)-1)})} style={{width:26,height:26,borderRadius:7,border:'none',background:'rgba(255,255,255,0.08)',color:T.text,fontSize:15,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>−</button>
@@ -3541,7 +3638,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                         ):(
                         <div style={{background:'rgba(255,255,255,0.05)',padding:'6px 8px',display:'flex',alignItems:'center',gap:3}}>
                         <div style={{display:'flex',flexDirection:'column',alignItems:'center',flexShrink:0,width:20}}>
-                          <div style={{width:20,height:20,borderRadius:6,background:'linear-gradient(135deg,var(--brand),var(--brand2))',display:'flex',alignItems:'center',justifyContent:'center',fontSize:10,fontWeight:800,color:'#fff'}}>{i+1}</div>
+                          <div style={{width:20,height:20,borderRadius:6,background:'linear-gradient(135deg,var(--brand),var(--brand2))',display:'flex',alignItems:'center',justifyContent:'center',fontSize:10,fontWeight:800,color:'#fff'}}>{setSeries(ex,i)+1}</div>
                           {targetLabel&&<span style={{fontSize:7,color:T.textFaint,fontWeight:600,marginTop:1}}>{targetLabel}r</span>}
                         </div>
                         {/* − KG + */}
@@ -3600,7 +3697,8 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                   const prevSetData=lastExData[normExerciseName(ex.name)]?.allSets?.[i]||null;
                   return(
                     <div key={i} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 16px',borderRadius:14,background:'rgba(255,255,255,0.018)',border:'1px solid rgba(255,255,255,0.04)',opacity:0.6}}>
-                      <div style={{width:22,height:22,borderRadius:8,background:'rgba(255,255,255,0.05)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:10,fontWeight:700,color:T.textFaint,flexShrink:0}}>{i+1}</div>
+                      <div style={{width:22,height:22,borderRadius:8,background:'rgba(255,255,255,0.05)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:10,fontWeight:700,color:T.textFaint,flexShrink:0}}>{setSeries(ex,i)+1}</div>
+                      {isDropSet(ex)&&<span style={{fontSize:9.5,fontWeight:800,color:dropStepOf(ex,i)>0?'#E07020':T.textFaint,letterSpacing:0.3,flexShrink:0,width:46}}>{dropStepLabel(dropStepOf(ex,i))}</span>}
                       <div style={{flex:1,display:'flex',alignItems:'baseline',gap:3}}>
                         {ex.holdSeconds>0?(
                           <span style={{fontSize:17,fontWeight:700,color:T.textFaint,fontVariantNumeric:'tabular-nums'}}>{isSideHoldEx(ex)?`${fmtHoldDuration(ex.holdSeconds)} droite + ${fmtHoldDuration(ex.holdSeconds)} gauche`:`${fmtHoldDuration(ex.holdSeconds)} à tenir`}</span>
@@ -3628,14 +3726,15 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
               {ex.style!=='CARDIO'&&<>
               <button onClick={()=>{
                 const last=ex.sets[ex.sets.length-1];
+                if(isDropSet(ex)){setExercises(prev=>prev.map((e,i)=>i!==currentEx?e:{...e,sets:[...e.sets,...newDropSeries(e)]}));return;}
                 setExercises(prev=>prev.map((e,i)=>i!==currentEx?e:{...e,sets:[...e.sets,{weight:last?.weight||20,reps:0,done:false,target:last?.target||10}]}));
               }} style={{width:'100%',marginTop:8,height:34,border:'1px dashed rgba(255,255,255,0.12)',borderRadius:11,background:'transparent',color:T.textFaint,fontSize:11,fontWeight:600,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',gap:5,letterSpacing:0.2,transition:'border-color 0.2s ease,color 0.2s ease'}} onMouseEnter={e=>{e.currentTarget.style.borderColor='rgba(var(--brand-rgb),0.3)';e.currentTarget.style.color=T.accent;}} onMouseLeave={e=>{e.currentTarget.style.borderColor='rgba(255,255,255,0.12)';e.currentTarget.style.color=T.textFaint;}}>
                 <Icon name="plus" size={12} stroke="currentColor"/> Ajouter une série
               </button>
-              {ex.sets.length>1&&(
+              {seriesCount(ex)>1&&(
                 <button onClick={()=>{
                   if(!confirm('Supprimer la dernière série ?'))return;
-                  setExercises(prev=>prev.map((e,i)=>i!==currentEx?e:{...e,sets:e.sets.slice(0,-1)}));
+                  setExercises(prev=>prev.map((e,i)=>i!==currentEx?e:{...e,sets:e.sets.slice(0,isDropSet(e)?-dropSteps(e):-1)}));
                 }} style={{width:'100%',marginTop:4,height:26,border:'none',borderRadius:8,background:'transparent',color:T.textFaint,fontSize:10,fontWeight:600,cursor:'pointer',opacity:0.55,letterSpacing:0.3}}>− Retirer la dernière</button>
               )}
               </> }
@@ -3665,7 +3764,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                       </div>
                       <div style={{textAlign:'right',flexShrink:0}}>
                         {chargeStr&&<div style={{fontSize:12,fontWeight:700,color:sc}}>{chargeStr}</div>}
-                        <div style={{fontSize:10,color:T.textFaint}}>{s.style==='CARDIO'?plannedVolumeLabel(s):<>{s.sets.length} séries · {s.repsStr||s.sets[0]?.target||'?'} reps</>}</div>
+                        <div style={{fontSize:10,color:T.textFaint}}>{s.style==='CARDIO'?plannedVolumeLabel(s):<>{seriesCount(s)} séries · {s.repsStr||s.sets[0]?.target||'?'} reps{isDropSet(s)?' · drop ×'+dropSteps(s):''}</>}</div>
                       </div>
                       {sDone&&<Icon name="check" size={14} stroke={sc} strokeWidth={2.5}/>}
                     </button>
@@ -8530,7 +8629,7 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
                                     <div style={{fontSize:12,fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{ex.name}</div>
                                     {group.style==='CLASSIQUE'&&(showHist&&ex.sets.some(x=>(x.weight||0)>0||(x.reps||0)>0)
                                       ?<div data-testid="hist-sets" style={{fontSize:10.5,color:T.textDim,marginTop:2,lineHeight:1.5}}>{ex.sets.map(x=>`${x.weight>0?x.weight+' kg × ':''}${x.reps||0}`).join('  ·  ')}</div>
-                                      :<div style={{fontSize:10,color:T.textFaint,marginTop:1}}>{ex.sets.length} séries · {ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?'} reps</div>)}
+                                      :<div style={{fontSize:10,color:T.textFaint,marginTop:1}}>{seriesCount(ex)} séries · {ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?'} reps{isDropSet(ex)?' · drop ×'+dropSteps(ex):''}</div>)}
                                   </div>
                                   {group.style!=='CLASSIQUE'&&<span style={{fontSize:10,color:T.textFaint,flexShrink:0}}>{seriesLabel(ex,ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?')}</span>}
                                   {group.style==='CLASSIQUE'&&<span style={{fontSize:10,color:T.textFaint,flexShrink:0}}>{seriesLabel(ex,ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?')}</span>}
@@ -11633,8 +11732,8 @@ function CoachEditSessionModal({session,athleteName,onClose,onDone}){
               const isHold=ex.holdSeconds>0;
               const uni=isUnilateralEx(ex);
               const updSet=(si,patch)=>setExos(arr=>arr.map((e,i)=>i!==ei?e:{...e,sets:e.sets.map((s,j)=>j!==si?s:{...s,...patch})}));
-              const addSet=()=>setExos(arr=>arr.map((e,i)=>{if(i!==ei)return e;const last=e.sets[e.sets.length-1];return{...e,sets:[...e.sets,{weight:last?.weight||0,reps:0,done:true,...(uni?{repsL:0,repsR:0}:{})}]};}));
-              const delLastSet=()=>setExos(arr=>arr.map((e,i)=>i!==ei?e:{...e,sets:e.sets.slice(0,-1)}));
+              const addSet=()=>setExos(arr=>arr.map((e,i)=>{if(i!==ei)return e;if(isDropSet(e))return{...e,sets:[...e.sets,...newDropSeries(e).map(x=>({...x,done:true}))]};const last=e.sets[e.sets.length-1];return{...e,sets:[...e.sets,{weight:last?.weight||0,reps:0,done:true,...(uni?{repsL:0,repsR:0}:{})}]};}));
+              const delLastSet=()=>setExos(arr=>arr.map((e,i)=>i!==ei?e:{...e,sets:e.sets.slice(0,isDropSet(e)?-dropSteps(e):-1)}));
               const delEx=()=>{if(ex._new||confirm('Supprimer "'+ex.name+'" de cette séance ?'))setExos(arr=>arr.filter((_,i)=>i!==ei));};
               const updEx=patch=>setExos(arr=>arr.map((e,i)=>i!==ei?e:{...e,...patch}));
               return(
@@ -11663,7 +11762,9 @@ function CoachEditSessionModal({session,athleteName,onClose,onDone}){
                   ):(<>
                     {(ex.sets||[]).map((s,si)=>(
                       <div key={si} style={{display:'flex',alignItems:'center',gap:6,padding:'5px 0',borderTop:si>0?'1px solid rgba(255,255,255,0.04)':'none'}}>
-                        <div style={{width:18,fontSize:10,color:T.textFaint,fontWeight:700,flexShrink:0}}>{si+1}</div>
+                        {isDropSet(ex)
+                          ?<div data-testid="edit-drop-tag" style={{width:50,fontSize:9.5,color:dropStepOf(ex,si)>0?'#E07020':T.textFaint,fontWeight:800,flexShrink:0,lineHeight:1.15}}>S{setSeries(ex,si)+1}<br/>{dropStepLabel(dropStepOf(ex,si))}</div>
+                          :<div style={{width:18,fontSize:10,color:T.textFaint,fontWeight:700,flexShrink:0}}>{si+1}</div>}
                         {isHold?(<>
                           <div style={{fontSize:12,color:T.textDim,flex:1}}>{fmtHoldDuration(ex.holdSeconds)} <span style={{fontSize:9,color:T.textFaint}}>tenues</span></div>
                           <input type="number" value={s.weight||0} step="0.5" min="0" onChange={e=>updSet(si,{weight:parseFloat(e.target.value)||0})} style={numStyle}/>
