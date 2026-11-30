@@ -25,6 +25,7 @@ import { universeOverride, applyUniverseChange, cleanUniverseAccess } from './un
 import { validCatalogPriceCents } from './catalog-price.js';
 import { applyMove, cancelMove } from './schedule-moves.js';
 import { toValidDateMs, sessionDateISO, strictSessionDate, entryDateMs, validWeightKg, repairStoredDates } from './dates.js';
+import { regroupProgramData, migrateDropSets } from './drop-sets.js';
 import { sanitizePhrases, seedSwimPhrases } from './personal-mindset.js';
 import { shouldSendActivityNotif, activitySummary, tomorrowPlan, pickDailyMessage, postSessionSendAt, weeklyCadence, toneLimits, pickPostSessionMessage, POST_SESSION_CATCHUP_MS, eligibleForActivityNotifs, wantsEveningNudge } from './daily-activity.js';
 import { pgEnabled, pgInit, pgLoad, pgSave, pgBackup, pgListBackups, pgGetBackup, pgRotateBackups } from './db.js';
@@ -395,6 +396,8 @@ function persist() {
 // Une ancienne migration le faisait à CHAQUE démarrage pour les athlètes en accès complet : après un
 // redémarrage / redéploiement, un accès arrivé à son terme redevenait illimité (plus aucun blocage).
 // Dates invalides déjà stockées (séances / pesées / photos) : elles faisaient planter l'appli (« Invalid time value »).
+// Drop set : les programmes importés avant sa prise en charge (3 exercices « départ / drop 1 / drop 2 ») sont regroupés.
+try { const g = migrateDropSets(DATA); if (g) { console.log(`[migration] ${g} palier(s) de drop set regroupé(s)`); persist(); } } catch (e) { console.error('[migration drop set]', e.message); }
 try { const fixed = repairStoredDates(DATA); if (fixed) { console.log(`[migration] ${fixed} date(s) invalide(s) réparée(s)`); persist(); } } catch (e) { console.error('[migration dates]', e.message); }
 // Feedbacks en attente enregistrés avec le repli « Ton coach » : on remet le vrai prénom du coach.
 try {
@@ -1450,6 +1453,7 @@ app.get('/api/program', authRequired, (req, res) => {
 // Athlete uploads their own program (Excel import or manual)
 app.put('/api/my-program', authRequired, (req, res) => {
   const data = req.body?.data || {};
+  regroupProgramData(data);
   const ts = Date.now();
   const cleanName = typeof req.body?.fileName === 'string' ? req.body.fileName.replace(/^.*[\\/]/, '').trim().slice(0, 120) : '';
   DATA.programs[req.user.id] = { data, assignedBy: req.user.id, assignedAt: ts, fileName: cleanName };
@@ -1464,6 +1468,7 @@ app.put('/api/my-program', authRequired, (req, res) => {
 // remplace le précédent.
 app.put('/api/my-program/scheduled', authRequired, (req, res) => {
   const data = req.body?.data || {};
+  regroupProgramData(data);
   const activateOn = String(req.body?.activateOn || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(activateOn)) return res.status(400).json({ error: 'invalid_date' });
   // Si la date choisie est déjà passée ou aujourd'hui, applique immédiatement — pas besoin
@@ -1890,6 +1895,7 @@ app.put('/api/coach/program/:athleteId', authRequired, coachOnly, (req, res) => 
   const a = DATA.users[req.params.athleteId];
   if (!a || a.coachId !== req.user.id) return res.status(404).json({ error: 'athlete_not_found' });
   const data = req.body?.data || {};
+  regroupProgramData(data);
   const ts = applyProgramToAthlete(req.params.athleteId, data, req.user.id, req.body?.fileName);
   persist();
   res.json({ ok: true, assignedAt: ts });
@@ -1902,6 +1908,7 @@ app.put('/api/coach/program/:athleteId/scheduled', authRequired, coachOnly, (req
   const a = DATA.users[req.params.athleteId];
   if (!a || a.coachId !== req.user.id) return res.status(404).json({ error: 'athlete_not_found' });
   const data = req.body?.data || {};
+  regroupProgramData(data);
   const activateOn = String(req.body?.activateOn || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(activateOn)) return res.status(400).json({ error: 'invalid_date' });
   // Si la date choisie est déjà passée ou aujourd'hui, applique immédiatement — pas besoin
