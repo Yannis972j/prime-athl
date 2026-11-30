@@ -2474,52 +2474,13 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
   // espaces/accents, cf. normExerciseName) sinon "Leg Press" (saisi ce soir) ne retrouve pas
   // "LEG PRESS" (importé depuis Excel en majuscules la fois d'avant) : la suggestion "dernière
   // fois" disparaît silencieusement dès que la même variante n'est pas retapée à l'identique.
-  const lastExData=React.useMemo(()=>{
-    const map={};
-    // On IGNORE les séances de décharge : la référence "dernière fois" (poids affiché en vert
-    // sous chaque série, suggestion d'auto-remplissage, signal de surcharge) doit toujours
-    // pointer vers la dernière séance NORMALE — jamais vers une semaine allégée, sinon on
-    // proposerait 60 % du poids comme cible et l'athlète croirait avoir régressé.
-    // On RESTREINT aussi aux séances portant LE MÊME NOM que la séance en cours (même
-    // normalisation que buildSessionComparison) : un même exercice présent dans deux séances
-    // différentes (ex: "Squat barre" en jour FORCE 6-8 reps ET en jour VOLUME 12-15) ne doit
-    // pas afficher en "dernière fois" la perf de l'AUTRE séance, qui suit une autre logique de
-    // charge. Séance sans nom (cas limite) → on garde l'ancien comportement global.
-    const sessKey=normExerciseName(workout?.name||'');
-    const sameSession=h=>!sessKey||normExerciseName(h.name||'')===sessKey;
-    const sorted=[...(history||[])].filter(h=>!h.deload&&sameSession(h)).sort((a,b)=>new Date(b.date)-new Date(a.date));
-    for(const h of sorted){
-      for(const he of (h.exercises||[])){
-        const k=normExerciseName(he.name);
-        if(k&&!map[k]){
-          const best=(he.sets||[]).reduce((b,s)=>!b||(s.weight||0)>(b.weight||0)?s:b,null);
-          if(best)map[k]={weight:best.weight,reps:best.reps,allSets:he.sets};
-        }
-      }
-    }
-    return map;
-  },[history,workout?.name]);
+  const lastExData=React.useMemo(()=>buildLastExData(history,workout?.name),[history,workout?.name]);
 
   // Historique multi-séances d'un exercice (les 3 dernières séances NORMALES) — alimente le
   // bloc discret "Dernières perf." déplié au clic sur le nom de l'exo. On ignore les séances de
   // décharge, comme la référence "dernière fois", et on RESTREINT au même nom de séance (comme
   // lastExData) pour ne jamais mélanger les perfs de deux séances distinctes portant le même exo.
-  const exPerfHistory=React.useCallback((exName)=>{
-    if(!exName)return[];
-    const k=normExerciseName(exName);
-    const results=[];
-    const sessKey=normExerciseName(workout?.name||'');
-    const sameSession=h=>!sessKey||normExerciseName(h.name||'')===sessKey;
-    const sorted=[...(history||[])].filter(h=>!h.deload&&sameSession(h)).sort((a,b)=>new Date(b.date)-new Date(a.date));
-    for(const h of sorted){
-      const match=(h.exercises||[]).find(e=>normExerciseName(e.name)===k);
-      if(match&&(match.sets||[]).length){
-        results.push({date:h.date,sets:match.sets});
-        if(results.length>=3)break;
-      }
-    }
-    return results;
-  },[history,workout?.name]);
+  const exPerfHistory=React.useCallback((exName)=>exerciseRecentPerfs(history,workout?.name,exName),[history,workout?.name]);
 
   // ── Surcharge progressive (signal violet) ──────────────────────────────────
   // Un exercice est "en surcharge" quand, à sa DERNIÈRE séance, l'athlète a atteint le HAUT de
@@ -7394,6 +7355,49 @@ function SessionNameEditor({name,onSave,suggestions,titleStyle}){
   );
 }
 
+// « Dernière fois » : dernière perf NORMALE (hors décharge) de chaque exercice, par nom normalisé.
+// On cherche d'abord dans les séances de MÊME NOM que la séance en cours (un même exo présent dans deux
+// séances — FORCE 6-8 reps / VOLUME 12-15 — ne doit pas emprunter la perf de l'autre). REPLI : un exercice
+// jamais fait sous CE nom de séance reprend sa dernière perf toutes séances confondues — sinon, après
+// l'import d'un nouveau programme (séances renommées), le « Dernière fois » disparaissait alors que
+// l'exercice porte exactement le même nom.
+function buildLastExData(history, workoutName) {
+  const map = {};
+  const sessKey = normExerciseName(workoutName || '');
+  const normal = [...(history || [])].filter(h => !h.deload).sort((a, b) => new Date(b.date) - new Date(a.date));
+  const fill = list => {
+    for (const h of list) {
+      for (const he of (h.exercises || [])) {
+        const k = normExerciseName(he.name);
+        if (k && !map[k]) {
+          const best = (he.sets || []).reduce((b, s) => !b || (s.weight || 0) > (b.weight || 0) ? s : b, null);
+          if (best) map[k] = { weight: best.weight, reps: best.reps, allSets: he.sets };
+        }
+      }
+    }
+  };
+  fill(normal.filter(h => !sessKey || normExerciseName(h.name || '') === sessKey));
+  if (sessKey) fill(normal);
+  return map;
+}
+// Les 3 dernières perfs NORMALES d'un exercice (même repli que buildLastExData).
+function exerciseRecentPerfs(history, workoutName, exName) {
+  if (!exName) return [];
+  const k = normExerciseName(exName);
+  const sessKey = normExerciseName(workoutName || '');
+  const normal = [...(history || [])].filter(h => !h.deload).sort((a, b) => new Date(b.date) - new Date(a.date));
+  const collect = list => {
+    const results = [];
+    for (const h of list) {
+      const match = (h.exercises || []).find(e => normExerciseName(e.name) === k);
+      if (match && (match.sets || []).length) { results.push({ date: h.date, sets: match.sets }); if (results.length >= 3) break; }
+    }
+    return results;
+  };
+  const same = collect(normal.filter(h => !sessKey || normExerciseName(h.name || '') === sessKey));
+  return same.length || !sessKey ? same : collect(normal);
+}
+
 // `history` = toutes les séances de l'athlète ; `target` = la séance à analyser.
 // `extraRange` (optionnel) = map nom normalisé → haut de fourchette, issue du PROGRAMME.
 function buildSessionComparison(target,history,extraRange){
@@ -7426,9 +7430,18 @@ function buildSessionComparison(target,history,extraRange){
   // On EXCLUT les séances de décharge de la référence : une semaine normale ne doit jamais se
   // comparer à une semaine allégée (sinon fausse explosion de PR au retour), et une décharge ne
   // se compare qu'à la dernière semaine NORMALE (la baisse est ensuite neutralisée à l'affichage).
-  const candidates=(history||[])
+  let candidates=(history||[])
     .filter(s=>s&&s!==target&&!s.deload&&tKey&&normExerciseName(s.name||'')===tKey&&(target.id?s.id!==target.id:true)&&new Date(s.date||0).getTime()<tTime)
     .sort((a,b)=>new Date(b.date||0).getTime()-new Date(a.date||0).getTime());
+  // REPLI : aucune séance du même nom (programme réimporté → séances renommées). On prend alors la séance
+  // précédente la plus récente qui reprend au moins la MOITIÉ des exercices de muscu de celle-ci — assez
+  // pour que « vs la dernière fois » continue après un import, sans comparer deux séances sans rapport.
+  if(!candidates.length&&tKey&&targetHasStrength){
+    candidates=(history||[])
+      .filter(s=>s&&s!==target&&!s.deload&&(target.id?s.id!==target.id:true)&&new Date(s.date||0).getTime()<tTime)
+      .sort((a,b)=>new Date(b.date||0).getTime()-new Date(a.date||0).getTime())
+      .filter(c=>{const n=strengthNames(c);let shared=0;for(const k of tNames)if(n.has(k))shared++;return shared>0&&shared>=Math.ceil(tNames.size/2);});
+  }
   // Une séance précédente VIDE (validée sans aucune série — seul le cardio est conservé) ne doit pas
   // servir de référence : tout apparaissait « NEW » avec un faux « même niveau ». On préfère donc,
   // pour une séance de muscu : (1) la plus récente qui partage au moins un exercice, (2) à défaut la
