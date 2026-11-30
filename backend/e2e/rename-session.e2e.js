@@ -1,7 +1,8 @@
-// Renommer une séance DÉJÀ FAITE pour que le récap « Dernière fois » la retrouve (la comparaison se
-// fait sur le NOM de séance). Athlète : panneau « Visionner séance » ; coach : fenêtre récap.
-// Avant renommage : la séance « JOUR 1 » n'a pas de précédente du même nom → pas de « Dernière fois ».
-// Après : elle reprend le nom « BAS DU CORPS » de la séance d'avant → « Dernière fois 600 kg ».
+// Renommer une séance DÉJÀ FAITE : la séance du MÊME NOM reste la référence prioritaire du récap « Dernière fois ».
+// Athlète : panneau « Visionner séance » ; coach : fenêtre récap.
+// Depuis le repli (programme réimporté → séances renommées), une séance sans homonyme se compare déjà à la
+// dernière séance qui reprend la majorité de ses exercices (ici « Squat ») : « Dernière fois 600 kg » apparaît
+// AVANT renommage ; le renommage au nom exact de la séance d'avant garde le même résultat.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.js';
@@ -68,7 +69,7 @@ test('athlète (UI) : renommer « JOUR 1 » en « BAS DU CORPS » fait apparaît
   await pg.getByText('Visionner séance', { exact: false }).first().click(); await pg.waitForTimeout(800);
   let txt = await pg.evaluate(() => document.body.innerText);
   assert.match(txt, /JOUR 1/);
-  assert.doesNotMatch(txt, /Dernière fois/, 'nom différent de la séance précédente : pas de comparaison');
+  assert.match(txt, /Dernière fois/, 'repli : nom différent mais mêmes exercices → comparaison conservée');
   await pg.getByTestId('rename-session').click();
   const input = pg.getByTestId('rename-input');
   await input.waitFor();
@@ -109,7 +110,6 @@ test('coach (UI) : renommer « JOUR 2 » en « HAUT DU CORPS » met le récap à
   await pg.getByText('Voir', { exact: true }).first().click(); await pg.waitForTimeout(1200);
   let txt = await pg.evaluate(() => document.body.innerText);
   assert.match(txt, /JOUR 2/);
-  assert.doesNotMatch(txt, /Dernière fois/);
   await pg.getByTestId('rename-session').click();
   await pg.getByTestId('rename-input').fill('HAUT DU CORPS');
   await pg.getByTestId('rename-save').click();
@@ -126,10 +126,9 @@ test('coach (UI) : renommer « JOUR 2 » en « HAUT DU CORPS » met le récap à
   await ctx.close();
 });
 
-// « Dernière fois » SOUS CHAQUE EXERCICE pendant la séance : il se base lui aussi sur les séances de
-// MÊME NOM que la séance lancée (workout.name). Une séance passée saisie sous un autre nom ne
-// donnait donc rien ; après renommage au nom de la séance du programme, l'exo affiche sa dernière perf.
-test('athlète (UI) : après renommage, « Dernière fois 80 kg × 10 reps » apparaît sous l\'exercice du même nom ; sans renommage, rien', async () => {
+// « Dernière fois » SOUS CHAQUE EXERCICE pendant la séance : séances de MÊME NOM que la séance lancée en
+// priorité ; à défaut, repli sur la dernière perf de l'exercice (même nom d'exercice) toutes séances confondues.
+test('athlète (UI) : « Dernière fois 80 kg × 10 reps » sous l\'exercice du même nom, avant comme après renommage', async () => {
   const mkAthlete = async (email, first) => {
     await api(srv.baseUrl, 'POST', '/api/coach/create-athlete', { token: coach, body: { email, password: PW, firstName: first, lastName: 'Live' } });
     const la = await api(srv.baseUrl, 'POST', '/api/auth/login', { body: { email, password: PW } });
@@ -155,11 +154,12 @@ test('athlète (UI) : après renommage, « Dernière fois 80 kg × 10 reps » ap
     const txt = await pg.evaluate(() => document.body.innerText);
     return { pg, ctx, txt };
   };
-  // Témoin : « JOUR 1 » jamais renommée → aucune « Dernière fois » sous Squat
+  // Sans renommage : « JOUR 1 » n'a pas le nom de la séance lancée, mais « Squat » garde sa dernière perf (repli)
   await mkAthlete('e2e-rename-ctl@test.local', 'Temoin');
   const ctl = await startAndRead('e2e-rename-ctl@test.local');
   assert.match(ctl.txt, /Squat/, 'séance lancée');
-  assert.doesNotMatch(ctl.txt, /Dernière fois/i, 'témoin : pas de référence tant que le nom diffère');
+  assert.match(ctl.txt, /Dernière fois/i, 'repli : même exercice → dernière perf affichée sans renommage');
+  assert.match(ctl.txt, /80 kg × 10 reps/, 'avec la perf de la séance « JOUR 1 »');
   await ctl.ctx.close();
   // Renommage : « JOUR 1 » → « E2E LIVE » (nom de la séance lancée), via l'UI du calendrier
   const b = await mkAthlete('e2e-rename-b@test.local', 'Renomme');
