@@ -90,7 +90,10 @@ async function login(email, password, tz = 'America/Martinique') {
 const thanks = async pg => { try { const b = pg.getByText(/^Merci/).first(); await b.waitFor({ timeout: 5000 }); await b.evaluate(el => el.click()); await pg.waitForTimeout(600); } catch (e) { console.log('THANKS', String(e).slice(0, 200)); } };
 const goToDate = async (pg, date) => {
   const want = new Date(date + 'T12:00:00');
-  const diff = (today.getFullYear() - want.getFullYear()) * 12 + today.getMonth() - want.getMonth();
+  // Mois courant lu DANS LE NAVIGATEUR (son fuseau : America/Martinique) — pas l'horloge UTC du runner : de 0 h à 4 h UTC le
+  // 1er du mois, l'UTC est déjà au mois suivant alors que le calendrier affiche encore le mois précédent (un « ‹ » de trop).
+  const [y, m] = await pg.evaluate(() => { const d = new Date(); return [d.getFullYear(), d.getMonth()]; });
+  const diff = (y - want.getFullYear()) * 12 + m - want.getMonth();
   for (let i = 0; i < diff; i++) { await pg.getByText('‹', { exact: true }).first().click(); await pg.waitForTimeout(300); }
   await pg.locator(`[data-cal-date="${date}"]`).click(); await pg.waitForTimeout(600);
 };

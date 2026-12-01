@@ -1,8 +1,7 @@
-// Renommer une séance DÉJÀ FAITE : la séance du MÊME NOM reste la référence prioritaire du récap « Dernière fois ».
-// Athlète : panneau « Visionner séance » ; coach : fenêtre récap.
-// Depuis le repli (programme réimporté → séances renommées), une séance sans homonyme se compare déjà à la
-// dernière séance qui reprend la majorité de ses exercices (ici « Squat ») : « Dernière fois 600 kg » apparaît
-// AVANT renommage ; le renommage au nom exact de la séance d'avant garde le même résultat.
+// Renommer une séance DÉJÀ FAITE pour que le récap « Dernière fois » la retrouve (la comparaison se
+// fait sur le NOM de séance). Athlète : panneau « Visionner séance » ; coach : fenêtre récap.
+// Avant renommage : la séance « JOUR 1 » n'a pas de précédente du même nom → pas de « Dernière fois ».
+// Après : elle reprend le nom « BAS DU CORPS » de la séance d'avant → « Dernière fois 600 kg ».
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.js';
@@ -69,7 +68,7 @@ test('athlète (UI) : renommer « JOUR 1 » en « BAS DU CORPS » fait apparaît
   await pg.getByText('Visionner séance', { exact: false }).first().click(); await pg.waitForTimeout(800);
   let txt = await pg.evaluate(() => document.body.innerText);
   assert.match(txt, /JOUR 1/);
-  assert.match(txt, /Dernière fois/, 'repli : nom différent mais mêmes exercices → comparaison conservée');
+  assert.doesNotMatch(txt, /Dernière fois/, 'nom différent de la séance précédente : pas de comparaison (première séance)');
   await pg.getByTestId('rename-session').click();
   const input = pg.getByTestId('rename-input');
   await input.waitFor();
