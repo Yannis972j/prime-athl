@@ -41,7 +41,10 @@ test('la puce 2/2 montre les exercices de la 2e séance (pas ceux du programme)'
   const click = async t => { try { await pg.getByText(t, { exact: false }).first().click({ timeout: 1500 }); await pg.waitForTimeout(700); } catch {} };
   for (const t of ['Merci', 'Passer', 'Plus tard', 'Coaching', 'Séances']) await click(t);
   const want = new Date(day + 'T12:00:00');
-  for (let i = 0; i < (today.getFullYear() - want.getFullYear()) * 12 + today.getMonth() - want.getMonth(); i++) { await pg.getByText('‹', { exact: true }).first().click(); await pg.waitForTimeout(300); }
+  // Mois courant lu DANS LE NAVIGATEUR (son fuseau : America/Martinique) — pas l'horloge UTC du runner : de 0 h à 4 h UTC le
+  // 1er du mois, l'UTC est déjà au mois suivant alors que le calendrier affiche encore le mois précédent (un « ‹ » de trop).
+  const [y, m] = await pg.evaluate(() => { const d = new Date(); return [d.getFullYear(), d.getMonth()]; });
+  for (let i = 0; i < (y - want.getFullYear()) * 12 + m - want.getMonth(); i++) { await pg.getByText('‹', { exact: true }).first().click(); await pg.waitForTimeout(300); }
   await pg.locator(`[data-cal-date="${day}"]`).click(); await pg.waitForTimeout(800);
   let txt = await pg.evaluate(() => document.body.innerText);
   assert.match(txt, /Hammer shoulder press/); assert.match(txt, /Extension triceps/);
