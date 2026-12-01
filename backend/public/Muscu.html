@@ -7430,18 +7430,12 @@ function buildSessionComparison(target,history,extraRange){
   // On EXCLUT les séances de décharge de la référence : une semaine normale ne doit jamais se
   // comparer à une semaine allégée (sinon fausse explosion de PR au retour), et une décharge ne
   // se compare qu'à la dernière semaine NORMALE (la baisse est ensuite neutralisée à l'affichage).
-  let candidates=(history||[])
+  const candidates=(history||[])
     .filter(s=>s&&s!==target&&!s.deload&&tKey&&normExerciseName(s.name||'')===tKey&&(target.id?s.id!==target.id:true)&&new Date(s.date||0).getTime()<tTime)
     .sort((a,b)=>new Date(b.date||0).getTime()-new Date(a.date||0).getTime());
-  // REPLI : aucune séance du même nom (programme réimporté → séances renommées). On prend alors la séance
-  // précédente la plus récente qui reprend au moins la MOITIÉ des exercices de muscu de celle-ci — assez
-  // pour que « vs la dernière fois » continue après un import, sans comparer deux séances sans rapport.
-  if(!candidates.length&&tKey&&targetHasStrength){
-    candidates=(history||[])
-      .filter(s=>s&&s!==target&&!s.deload&&(target.id?s.id!==target.id:true)&&new Date(s.date||0).getTime()<tTime)
-      .sort((a,b)=>new Date(b.date||0).getTime()-new Date(a.date||0).getTime())
-      .filter(c=>{const n=strengthNames(c);let shared=0;for(const k of tNames)if(n.has(k))shared++;return shared>0&&shared>=Math.ceil(tNames.size/2);});
-  }
+  // PAS de repli sur une séance d'un AUTRE nom : une séance qui ouvre un nouveau programme (autre titre de bloc) est une
+  // « première séance » — la comparer à une séance de l'ancien programme donnait un faux « Séance en recul ». Seule la
+  // référence par exercice (« Dernière fois » sous chaque série, buildLastExData) a un repli sur le nom de l'exercice.
   // Une séance précédente VIDE (validée sans aucune série — seul le cardio est conservé) ne doit pas
   // servir de référence : tout apparaissait « NEW » avec un faux « même niveau ». On préfère donc,
   // pour une séance de muscu : (1) la plus récente qui partage au moins un exercice, (2) à défaut la

@@ -49,16 +49,16 @@ test('perfs récentes d\'un exercice : même repli, 3 maximum', () => {
   assert.equal(f.exerciseRecentPerfs(h, OLD, 'Squat').length, 3);
 });
 
-test('récap : séance renommée → comparée à la séance précédente qui reprend la majorité des exercices', () => {
+test('récap : première séance d\'un nouveau programme (autre nom, mêmes exercices) → AUCUNE comparaison', () => {
+  // Cas réel : « ÉPAULES A » (nouveau programme) reprenait l'ancienne séance du lundi → faux « Séance en recul ».
   const prev = sess('p', OLD, D1, [ex('Squat', [S(100, 5)]), ex('Presse', [S(200, 10)]), ex('Curl', [S(20, 10)])]);
-  const cur = sess('c', NEW, D2, [ex('Squat', [S(105, 5)]), ex('Presse', [S(200, 10)]), ex('Triceps', [S(30, 10)])]);
-  const { comp } = f.buildSessionComparison(cur, [prev], {});
-  assert.ok(comp, 'comparaison conservée malgré le nouveau nom');
-  assert.equal(comp.prevDate, D1);
-  assert.equal(comp.exercises.find(e => e.name === 'Squat').wDelta, 5);
+  const cur = sess('c', NEW, D2, [ex('Squat', [S(50, 5)]), ex('Presse', [S(100, 10)]), ex('Curl', [S(10, 10)])]);
+  const r = f.buildSessionComparison(cur, [prev], {});
+  assert.equal(r.comp, null, 'pas de comparaison avec une séance d\'un autre nom');
+  assert.equal(r.volumeVsPrev, null, 'ni de volume « vs la dernière fois »');
 });
 
-test('récap : séance sans rapport (moins de la moitié d\'exercices communs) → toujours « première séance »', () => {
+test('récap : sans rapport ou sans homonyme → toujours « première séance »', () => {
   const prev = sess('p', 'PULL', D1, [ex('Rowing', [S(80, 8)]), ex('Traction', [S(10, 8)]), ex('Curl', [S(20, 10)])]);
   const cur = sess('c', 'PUSH', D2, [ex('Développé', [S(80, 8)]), ex('Dips', [S(10, 8)]), ex('Curl', [S(20, 10)])]);
   assert.equal(f.buildSessionComparison(cur, [prev], {}).comp, null);
