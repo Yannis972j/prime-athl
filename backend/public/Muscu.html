@@ -879,6 +879,51 @@ function isSideHoldEx(ex) {
   const n = String(ex.name || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   return /lateral|unilat/.test(n);
 }
+// ── RÉGLAGES MACHINE (Siège / Dossier / Poulie · Rack / Pieds · Prise + « Repère clé ») ──────────────────────
+// Le tableau du coach décrit, par exercice, comment régler la machine. Une valeur « — » est sans objet ; un trou
+// « __ » (ex. « Cran __ ») est un réglage À NOTER par l'athlète à sa 1re séance : il le saisit une fois, l'appli le
+// rappelle ensuite à chaque séance (et pour toute autre séance qui contient le même exercice).
+const SETUP_FIELDS = [
+  { k: 'seat',   label: 'Siège',         icon: '💺' },
+  { k: 'back',   label: 'Dossier',       icon: '📐' },
+  { k: 'pulley', label: 'Poulie / Rack', icon: '🎯' },
+  { k: 'grip',   label: 'Pieds / Prise', icon: '🦶' },
+];
+// Cellule du tableau → texte propre. « — », « – », « - » ou vide = sans objet (''). Les trous (« __ », « ___ »,
+// « … ») sont normalisés en « __ ».
+function cleanSetupCell(v) {
+  let t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  if (!t || /^[—–\-\s.]*$/.test(t)) return '';
+  t = t.replace(/_{2,}/g, '__').replace(/…+/g, '__');
+  return t.slice(0, 160);
+}
+// « Plastron Cran __ » → [{text:'Plastron Cran '}, {blank:0}] (un segment par morceau de texte / par trou).
+function splitSetupText(raw) {
+  const parts = String(raw == null ? '' : raw).split(/_{2,}/), out = [];
+  parts.forEach((p, i) => { if (p) out.push({ text: p }); if (i < parts.length - 1) out.push({ blank: i }); });
+  return out;
+}
+function setupBlankCount(raw) { return (String(raw == null ? '' : raw).match(/_{2,}/g) || []).length; }
+// Texte avec les valeurs notées à la place des trous (les trous non remplis restent « __ »).
+function setupFilledText(raw, values) {
+  let i = 0;
+  return String(raw == null ? '' : raw).replace(/_{2,}/g, () => { const v = String((values && values[i++]) || '').trim(); return v || '__'; });
+}
+const SETUP_CUE = { k: 'cue', label: 'Repère clé', icon: '💡' };
+const SETUP_ALL = [...SETUP_FIELDS, SETUP_CUE];
+function hasSetup(ex) { return !!(ex && ex.setup && SETUP_ALL.some(f => ex.setup[f.k])); }
+// Nombre de trous encore à noter pour cet exercice (entry = réglages déjà notés par l'athlète pour cet exercice).
+function setupMissing(ex, entry) {
+  if (!ex || !ex.setup) return 0;
+  let n = 0;
+  for (const f of SETUP_ALL) {
+    const c = setupBlankCount(ex.setup[f.k]);
+    if (!c) continue;
+    const vals = (entry && entry.fields && entry.fields[f.k]) || [];
+    for (let i = 0; i < c; i++) if (!String(vals[i] || '').trim()) n++;
+  }
+  return n;
+}
 // ── DROP SET (série dégressive) : une série = plusieurs paliers de charge enchaînés SANS repos
 // (départ → drop 1 → drop 2…). Modèle : exercice { dropSet:true } dont `sets` est la liste à plat des
 // paliers, chacun marqué dropStep (0 = départ, 1 = drop 1…). Chaque palier est une vraie série
@@ -1286,6 +1331,23 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
         let colJour=0, colStyle=1, colExercice=2, colMuscle=3, colCharge=4;
         let colDist=5, colVitesse=6, colIncli=7, colDuree=8;
         let colSeries=9, colReps=10, colRest=11;
+        // Bloc « RÉGLAGES — à noter à la 1re séance » (colonnes M à Q du tableau) : Siège, Dossier, Poulie / Rack,
+        // Pieds / Prise, Repère clé. Leur en-tête est sur une 2e ligne, juste sous « Jour | Style | Exercices… ».
+        let colSeat=-1, colBack=-1, colPulley=-1, colGrip=-1, colCue=-1;
+        const isSettingsHeaderRow = row => {
+          const t = row.map(c => norm(c));
+          return t.includes('siege') && t.includes('dossier');
+        };
+        const detectSettingsCols = row => {
+          row.forEach((cell, i) => {
+            const t = norm(cell);
+            if (t === 'siege') colSeat = i;
+            else if (t === 'dossier') colBack = i;
+            else if (t.includes('poulie') || t.includes('rack')) colPulley = i;
+            else if (t.includes('pied') || t.includes('prise')) colGrip = i;
+            else if (t.includes('repere') || t.startsWith('cle')) colCue = i;
+          });
+        };
 
         const detectCols = row => {
           row.forEach((cell, i) => {
@@ -1376,6 +1438,7 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
 
         rows.forEach((row, rowIdx) => {
           if (!row || row.every(c => !String(c||'').trim())) return;
+          if (isSettingsHeaderRow(row)) { detectSettingsCols(row); return; }
           if (isHeaderRow(row)) { flushDrop(); detectCols(row); return; }
           if (isCategoryRow(row, colJour)) { flushDrop(); currentCategory = categoryTitle(String(row[0]).trim()); lastMuscle = ''; lastBlockLabel = null; lastRepsTxt = ''; return; }
 
@@ -1511,6 +1574,13 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
           // Gainage latéral (ou tout maintien unilatéral) : dans UNE même série, la durée se tient
           // des deux côtés — un chrono pour le côté droit, un autre pour le gauche (même durée).
           const sideSplitHold = isHold && !cardio && (/lateral|lateraux|\bcote\b|\bside\b/.test(norm(exNameRaw)) || isUnilateralName(exNameRaw));
+          // Réglages machine du tableau (colonnes M à Q) : « — » = sans objet ; « Cran __ » = à noter par l'athlète.
+          const setup = {};
+          [['seat', colSeat], ['back', colBack], ['pulley', colPulley], ['grip', colGrip], ['cue', colCue]].forEach(([k, c]) => {
+            if (c < 0) return;
+            const v = cleanSetupCell(cellText(c));
+            if (v) setup[k] = v;
+          });
           const exercise = {
             id: uid(), name: exName, muscle: muscleName, style: styleVal,
             rest: restStr, restSeconds: restSecs, weightStr, repsStr, cardio,
@@ -1524,6 +1594,7 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
             ...(isUnilateralName(exNameRaw) ? { unilateral: true } : {}),
             ...(isAssistedName(exNameRaw) ? { assisted: true } : {}),
             ...(posture ? { posture } : {}),
+            ...(Object.keys(setup).length ? { setup } : {}),
             ...(sideSplitHold ? { sideHold: true } : {}),
             sets: Array.from({length:numSets}, () => ({weight, reps:0, done:false, target:repsTarget, targetStr:repsStr})),
           };
@@ -2341,7 +2412,122 @@ function CardioDistanceCard({sets,last,name,coachGoal,onChange,onAdd,onRemove}){
   );
 }
 
-function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportPrograms,onSaveSession,history,firstName,targets={},importedPrograms,onRestUpdate,coachFeedback}){
+// ── Réglages machine : hook (chargement + sauvegarde) et carte affichée sous le nom de l'exercice ─────────────
+// `athleteId` = null → les réglages de l'utilisateur connecté ; sinon (le coach joue la séance POUR un athlète) ceux
+// de cet athlète, via la route coach. Local-first : cache localStorage + sauvegarde différée (700 ms) et rejouée au
+// retour du réseau / à la fermeture — une saisie ne se perd ni hors ligne ni en quittant l'écran.
+function useMachineSettings(athleteId){
+  const base=athleteId?'/api/coach/athletes/'+athleteId+'/machine-settings':'/api/machine-settings';
+  const cacheKey='pa_machine_settings_'+(athleteId||'me');
+  const[settings,setSettings]=React.useState(()=>{try{return JSON.parse(localStorage.getItem(cacheKey)||'{}')||{};}catch{return {};}});
+  const ref=React.useRef(settings);
+  const touched=React.useRef({});
+  const timers=React.useRef({});
+  const pending=React.useRef({});
+  const send=React.useCallback(async p=>{
+    try{await apiCall(base,{method:'PUT',body:p});delete pending.current[p.key+'|'+p.field];}
+    catch(e){if(e&&e.status&&e.status>=400&&e.status<500&&e.status!==408&&e.status!==429)delete pending.current[p.key+'|'+p.field];}
+  },[base]);
+  const flush=React.useCallback(()=>{
+    Object.keys(timers.current).forEach(k=>clearTimeout(timers.current[k]));timers.current={};
+    Object.values(pending.current).forEach(p=>{send(p);});
+  },[send]);
+  React.useEffect(()=>{
+    let alive=true;
+    apiCall(base).then(r=>{
+      if(!alive||!r||!r.settings)return;
+      const merged={...r.settings};
+      Object.keys(touched.current).forEach(k=>{if(ref.current[k])merged[k]=ref.current[k];});
+      ref.current=merged;setSettings(merged);
+      try{localStorage.setItem(cacheKey,JSON.stringify(merged));}catch{}
+    }).catch(()=>{});
+    const onOnline=()=>flush();
+    const onVis=()=>{if(document.visibilityState==='hidden')flush();};
+    window.addEventListener('online',onOnline);document.addEventListener('visibilitychange',onVis);
+    return()=>{alive=false;window.removeEventListener('online',onOnline);document.removeEventListener('visibilitychange',onVis);flush();};
+  },[base]);
+  // Note la valeur du trou n°idx du champ `field` de l'exercice `ex`.
+  const setBlank=React.useCallback((ex,field,idx,value)=>{
+    const key=normExerciseName(ex.name);if(!key)return;
+    const count=setupBlankCount(ex.setup&&ex.setup[field]);
+    const prev=ref.current,entry=prev[key]||{name:ex.name,fields:{}};
+    const vals=((entry.fields&&entry.fields[field])||[]).slice();
+    while(vals.length<count)vals.push('');
+    vals[idx]=value;
+    const next={...prev,[key]:{...entry,name:entry.name||ex.name,fields:{...(entry.fields||{}),[field]:vals}}};
+    ref.current=next;setSettings(next);touched.current[key]=1;
+    try{localStorage.setItem(cacheKey,JSON.stringify(next));}catch{}
+    const tk=key+'|'+field;
+    pending.current[tk]={key,name:ex.name,field,values:vals};
+    clearTimeout(timers.current[tk]);
+    timers.current[tk]=setTimeout(()=>{const p=pending.current[tk];if(p)send(p);},700);
+  },[send,cacheKey]);
+  return{settings,setBlank};
+}
+const msKeyOf=ex=>normExerciseName(ex&&ex.name);
+// Carte « RÉGLAGES » : un champ par ligne (Siège, Dossier, Poulie / Rack, Pieds / Prise), les trous « __ » du tableau
+// deviennent de petites zones de saisie, « Repère clé » en consigne. Dépliée tant qu'il reste des trous à noter.
+function MachineSetupCard({ex,entry,onSet}){
+  const missing=setupMissing(ex,entry);
+  // Ouverte s'il reste un réglage à noter, repliée sinon — tant que l'athlète n'a pas touché la carte (les réglages
+  // déjà notés arrivent du serveur APRÈS l'affichage). Dès qu'il l'ouvre / la ferme / y tape une valeur, son choix
+  // l'emporte : la carte ne se replie jamais sous ses doigts au moment où le dernier trou est rempli.
+  const[userOpen,setUserOpen]=React.useState(null);
+  const open=userOpen!=null?userOpen:missing>0;
+  const setOpen=fn=>setUserOpen(fn(open));
+  const set=(...a)=>{if(userOpen==null)setUserOpen(true);onSet(...a);};
+  if(!hasSetup(ex))return null;
+  const AMBER='#C89040';
+  const valsOf=k=>(entry&&entry.fields&&entry.fields[k])||[];
+  const fixedFields=SETUP_FIELDS.filter(f=>ex.setup[f.k]);
+  const summary=fixedFields.map(f=>setupFilledText(ex.setup[f.k],valsOf(f.k))).join(' · ');
+  const hasBlanks=SETUP_ALL.some(f=>setupBlankCount(ex.setup[f.k])>0);
+  const inputs=(f)=>splitSetupText(ex.setup[f.k]).map((seg,i)=>seg.text!=null
+    ?<span key={i}>{seg.text}</span>
+    :<input key={i} data-testid={'ms-input-'+f.k+'-'+seg.blank} aria-label={f.label+' — réglage à noter'} value={valsOf(f.k)[seg.blank]||''} maxLength={40} placeholder="__"
+        onChange={e=>set(ex,f.k,seg.blank,e.target.value)} onClick={e=>e.stopPropagation()}
+        style={{width:Math.max(46,Math.min(110,10+(String(valsOf(f.k)[seg.blank]||'').length*10))),height:30,margin:'0 3px',padding:'0 6px',borderRadius:8,boxSizing:'border-box',textAlign:'center',fontSize:15,fontWeight:800,fontFamily:'inherit',outline:'none',color:valsOf(f.k)[seg.blank]?T.text:AMBER,background:valsOf(f.k)[seg.blank]?'rgba(255,255,255,0.07)':'rgba(200,144,64,0.10)',border:valsOf(f.k)[seg.blank]?'1px solid rgba(255,255,255,0.18)':'1px dashed '+AMBER}}/>);
+  return(
+    <div data-testid="machine-setup" style={{margin:'2px 0 12px',borderRadius:14,border:'1px solid '+(missing>0?'rgba(200,144,64,0.4)':'rgba(255,255,255,0.09)'),background:missing>0?'rgba(200,144,64,0.05)':'rgba(255,255,255,0.025)',overflow:'hidden',textAlign:'left'}}>
+      <button type="button" data-testid="machine-setup-toggle" aria-expanded={open} onClick={()=>setOpen(o=>!o)} style={{width:'100%',minHeight:42,display:'flex',alignItems:'center',gap:8,padding:'8px 12px',border:'none',background:'transparent',color:'inherit',cursor:'pointer',fontFamily:'inherit',textAlign:'left'}}>
+        <span aria-hidden="true" style={{fontSize:14}}>⚙️</span>
+        <span style={{fontSize:11,fontWeight:800,letterSpacing:0.6,textTransform:'uppercase',color:T.textDim,flexShrink:0}}>Réglages</span>
+        {!open&&summary&&<span style={{flex:1,minWidth:0,fontSize:11.5,color:T.textFaint,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{summary}</span>}
+        {open&&<span style={{flex:1}}/>}
+        {hasBlanks&&(missing>0
+          ?<span data-testid="machine-setup-missing" style={{fontSize:10.5,fontWeight:800,color:AMBER,background:'rgba(200,144,64,0.14)',border:'1px solid rgba(200,144,64,0.4)',borderRadius:999,padding:'2px 9px',flexShrink:0}}>{missing} à noter</span>
+          :<span data-testid="machine-setup-done" style={{fontSize:10.5,fontWeight:800,color:T.good,background:'rgba(44,196,160,0.12)',border:'1px solid rgba(44,196,160,0.35)',borderRadius:999,padding:'2px 9px',flexShrink:0}}>✓ Notés</span>)}
+        <span aria-hidden="true" style={{fontSize:11,color:T.textFaint,flexShrink:0,transform:open?'rotate(180deg)':'none'}}>▾</span>
+      </button>
+      {open&&(
+        <div style={{padding:'0 12px 12px'}}>
+          {fixedFields.map(f=>(
+            <div key={f.k} style={{display:'flex',alignItems:'center',gap:10,padding:'7px 0',borderTop:'1px solid rgba(255,255,255,0.05)'}}>
+              <div style={{width:92,flexShrink:0,display:'flex',alignItems:'center',gap:6}}>
+                <span aria-hidden="true" style={{fontSize:13}}>{f.icon}</span>
+                <span style={{fontSize:10.5,fontWeight:700,color:T.textFaint,letterSpacing:0.3,lineHeight:1.2}}>{f.label}</span>
+              </div>
+              <div style={{flex:1,minWidth:0,fontSize:14,fontWeight:600,color:T.text,lineHeight:1.9}}>{inputs(f)}</div>
+            </div>
+          ))}
+          {ex.setup.cue&&(
+            <div data-testid="machine-cue" style={{display:'flex',gap:9,marginTop:fixedFields.length?6:0,padding:'9px 11px',borderRadius:11,background:'rgba(138,173,238,0.08)',borderLeft:'3px solid #8AADEE'}}>
+              <span aria-hidden="true" style={{fontSize:14,lineHeight:'20px'}}>💡</span>
+              <div style={{minWidth:0}}>
+                <div style={{fontSize:9.5,fontWeight:800,letterSpacing:0.7,textTransform:'uppercase',color:'#8AADEE',marginBottom:2}}>Repère clé</div>
+                <div style={{fontSize:13.5,fontWeight:600,color:T.text,lineHeight:1.8}}>{inputs(SETUP_CUE)}</div>
+              </div>
+            </div>
+          )}
+          {hasBlanks&&missing>0&&<div style={{marginTop:8,fontSize:11,color:T.textFaint,lineHeight:1.45}}>À noter une seule fois sur la machine : le réglage est ensuite rappelé à chaque séance.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportPrograms,onSaveSession,history,firstName,targets={},importedPrograms,onRestUpdate,coachFeedback,athleteId=null}){
+  const ms=useMachineSettings(athleteId);
   const SNAP_KEY='pa_session_snap';
   const[showRpe,setShowRpe]=React.useState(false);
   const[perfOpenFor,setPerfOpenFor]=React.useState(null); // nom d'exo dont l'historique "dernières perf" est déplié
@@ -3107,6 +3293,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
             <div style={{fontSize:11,color:T.textFaint,fontWeight:700,letterSpacing:0.6,textTransform:'uppercase',marginBottom:6}}>Exercice {currentEx+1}/{exercises.length} · {ex.muscle||''}</div>
             <div style={{fontSize:28,fontWeight:800,letterSpacing:-0.5,lineHeight:1.15,marginBottom:ex.posture?6:14}}>{ex.name}</div>
             {ex.posture&&<div style={{fontSize:13,fontWeight:600,color:'#8AADEE',marginBottom:14}}>📍 {ex.posture}</div>}
+            {hasSetup(ex)&&<div style={{margin:'0 0 14px'}}><MachineSetupCard key={'ms-'+ex.name} ex={ex} entry={ms.settings[msKeyOf(ex)]} onSet={ms.setBlank}/></div>}
             {overloadDue(ex)&&(
               <div title="Tu as atteint le haut de la fourchette la dernière fois — prêt à monter la charge" style={{display:'inline-flex',alignItems:'center',gap:5,padding:'5px 12px',borderRadius:999,background:`${VIOLET}22`,border:`1px solid ${VIOLET}66`,marginBottom:12}}>
                 <span style={{fontSize:13}}>⬆</span>
@@ -3402,6 +3589,8 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                   </button>
                 )}
               </div>
+              {/* Réglages machine du tableau (Siège / Dossier / Poulie · Rack / Pieds · Prise + Repère clé) : pleine largeur sous le titre */}
+              {hasSetup(ex)&&<MachineSetupCard key={'ms-'+ex.name} ex={ex} entry={ms.settings[msKeyOf(ex)]} onSet={ms.setBlank}/>}
 
               {/* Bloc discret "Dernières perf." — déplié au clic sur le nom de l'exo (📊). Reprend
                   la présentation du panneau coach : une ligne par séance passée (date + pastilles
@@ -3720,7 +3909,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                         </div>
                         <div style={{flex:1,minWidth:0}}>
                           <div style={{fontSize:13,fontWeight:600,color:sDone?T.textDim:T.text,textDecoration:sDone?'line-through':'none'}}>{s.name}</div>
-                          <div style={{fontSize:10,color:T.textFaint,marginTop:1}}>{s.muscle}</div>
+                          <div style={{fontSize:10,color:T.textFaint,marginTop:1}}>{s.muscle}{setupMissing(s,ms.settings[msKeyOf(s)])>0&&<span data-testid="partner-setup-missing" style={{marginLeft:8,fontWeight:800,color:'#C89040'}}>⚙️ {setupMissing(s,ms.settings[msKeyOf(s)])} réglage{setupMissing(s,ms.settings[msKeyOf(s)])>1?'s':''} à noter</span>}</div>
                         </div>
                       </div>
                       <div style={{textAlign:'right',flexShrink:0}}>
@@ -11678,6 +11867,7 @@ function CoachDayViewModal({dayName,dayData,onClose}){
                             {cardioC&&cardioHasVal(cardioC.inclinaison)&&<span>📐 {fixCardioVal(cardioC.inclinaison)}%</span>}
                             {cardioC&&cardioHasVal(cardioC.duree)&&cardioHasVal(cardioC.distance)&&<span>📏 {fixCardioVal(cardioC.distance)} km</span>}
                           </div>
+                          {hasSetup(e)&&<SetupLine ex={e}/>}
                         </div>
                         {volLabel&&(
                           <div style={{flexShrink:0,textAlign:'right',fontVariantNumeric:'tabular-nums'}}>
@@ -14306,6 +14496,74 @@ function CoachProfileField({label,value,onCommit,suffix,type='text'}){
 // une fois la date dépassée. « ∞ » = accès illimité (efface la date). onSave(nbJours) : 0 = ∞.
 // Accès par univers : une case par univers, effet immédiat (le serveur prévient l'athlète en temps réel).
 // L'état affiché est l'état RÉEL (accès complet / abonnement / choix du coach), pas seulement le choix explicite.
+// Ligne de réglages prévus (lecture seule, côté coach) : « 📐 Cran __ · 🦶 Hauts, largeur bassin » + repère clé.
+function SetupLine({ex}){
+  if(!hasSetup(ex))return null;
+  const parts=SETUP_FIELDS.filter(f=>ex.setup[f.k]).map(f=>f.icon+' '+ex.setup[f.k]);
+  return(
+    <div data-testid="setup-line" style={{marginTop:4,fontSize:10.5,color:T.textDim,lineHeight:1.45}}>
+      {parts.length>0&&<div>{parts.join('  ·  ')}</div>}
+      {ex.setup.cue&&<div style={{color:'#8AADEE'}}>💡 {ex.setup.cue}</div>}
+    </div>
+  );
+}
+// Fiche athlète (coach) : réglages machine NOTÉS par l'athlète, par exercice — consultables et corrigeables.
+function CoachMachineSettingsCard({athlete}){
+  const[open,setOpen]=React.useState(false);
+  const[settings,setSettings]=React.useState(null);
+  const[err,setErr]=React.useState('');
+  const base='/api/coach/athletes/'+athlete.id+'/machine-settings';
+  React.useEffect(()=>{
+    if(!open||settings)return;
+    let alive=true;
+    apiCall(base).then(r=>{if(alive)setSettings((r&&r.settings)||{});}).catch(e=>{if(alive)setErr(e.message||'Erreur');});
+    return()=>{alive=false;};
+  },[open,athlete.id]);
+  const list=settings?Object.keys(settings).map(k=>({key:k,...settings[k]})).sort((a,b)=>String(a.name||a.key).localeCompare(String(b.name||b.key),'fr')):[];
+  const save=async(key,name,field,values)=>{
+    try{const r=await apiCall(base,{method:'PUT',body:{key,name,field,values}});setErr('');setSettings(prev=>{const n={...prev};if(r&&r.entry)n[key]=r.entry;else delete n[key];return n;});}
+    catch(e){setErr(e.message||'Erreur');}
+  };
+  const edit=(entry,field,idx,value)=>{
+    const vals=((entry.fields&&entry.fields[field])||[]).slice();vals[idx]=value;
+    setSettings(prev=>({...prev,[entry.key]:{...prev[entry.key],fields:{...prev[entry.key].fields,[field]:vals}}}));
+  };
+  const labelOf=k=>(SETUP_ALL.find(f=>f.k===k)||{label:k,icon:''});
+  return(
+    <div data-testid="coach-machine-settings" style={{marginTop:12,borderRadius:14,border:'1px solid rgba(255,255,255,0.09)',background:'rgba(255,255,255,0.025)',overflow:'hidden'}}>
+      <button type="button" onClick={()=>setOpen(o=>!o)} aria-expanded={open} style={{width:'100%',minHeight:46,display:'flex',alignItems:'center',gap:8,padding:'10px 14px',border:'none',background:'transparent',color:'inherit',cursor:'pointer',fontFamily:'inherit',textAlign:'left'}}>
+        <span aria-hidden="true">⚙️</span>
+        <span style={{flex:1,fontSize:13,fontWeight:800}}>Réglages machines notés</span>
+        {settings&&<span style={{fontSize:11,fontWeight:700,color:T.textDim}}>{list.length} exercice{list.length>1?'s':''}</span>}
+        <span aria-hidden="true" style={{fontSize:11,color:T.textFaint,transform:open?'rotate(180deg)':'none'}}>▾</span>
+      </button>
+      {open&&(
+        <div style={{padding:'0 14px 14px'}}>
+          {!settings&&!err&&<div style={{fontSize:12,color:T.textFaint,padding:'6px 0'}}>Chargement…</div>}
+          {err&&<div role="alert" style={{fontSize:12,color:T.danger,padding:'6px 0'}}>✗ {err}</div>}
+          {settings&&list.length===0&&<div data-testid="coach-ms-empty" style={{fontSize:12,color:T.textFaint,lineHeight:1.5,padding:'6px 0'}}>Aucun réglage noté pour l'instant : l'athlète les saisit à sa 1re séance (« Cran __ » du tableau).</div>}
+          {list.map(entry=>(
+            <div key={entry.key} data-testid="coach-ms-row" style={{padding:'9px 0',borderTop:'1px solid rgba(255,255,255,0.06)'}}>
+              <div style={{fontSize:13,fontWeight:700}}>{entry.name||entry.key}</div>
+              <div style={{display:'flex',flexWrap:'wrap',gap:'4px 12px',marginTop:5}}>
+                {Object.keys(entry.fields||{}).map(f=>(entry.fields[f]||[]).map((v,i)=>(
+                  <label key={f+i} style={{display:'inline-flex',alignItems:'center',gap:5,fontSize:11,color:T.textDim}}>
+                    <span aria-hidden="true">{labelOf(f).icon}</span>{labelOf(f).label}
+                    <input value={v} maxLength={40} aria-label={labelOf(f).label+' de '+(entry.name||entry.key)}
+                      onChange={e=>edit(entry,f,i,e.target.value)} onBlur={()=>save(entry.key,entry.name,f,(settings[entry.key].fields[f]||[]))}
+                      style={{width:Math.max(42,Math.min(110,12+String(v).length*9)),height:28,borderRadius:8,border:'1px solid rgba(255,255,255,0.16)',background:'rgba(255,255,255,0.05)',color:T.text,fontSize:13,fontWeight:700,textAlign:'center',outline:'none',fontFamily:'inherit',boxSizing:'border-box'}}/>
+                  </label>
+                )))}
+              </div>
+              {entry.updatedAt&&<div style={{fontSize:10,color:T.textFaint,marginTop:4}}>Noté {entry.by==='coach'?'par toi':'par l\'athlète'} · {new Date(entry.updatedAt).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function UniverseAccessCard({athlete,onChange}){
   const UNI=[
     {k:'coach',emoji:'👥',label:'Coaching',sub:'Programme assigné + nutrition',color:T.brand},
@@ -15097,6 +15355,9 @@ function CoachScreen({authToken,authUser,initialCoachView,initialProgramEditId,o
                 }catch(e){flash('✗ '+(e.message||e));}
               }}/>}
               </>)}
+
+              {/* Réglages machine notés par l'athlète (tableau : colonnes « RÉGLAGES ») */}
+              <CoachMachineSettingsCard athlete={a}/>
 
               {/* Danger zone */}
               <button onClick={()=>setShowDangerZone(s=>!s)} style={{width:'100%',marginTop:8,height:38,borderRadius:11,border:'1px solid rgba(255,255,255,0.08)',background:'rgba(255,255,255,0.03)',color:T.textFaint,fontSize:11,fontWeight:600,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',gap:5,letterSpacing:0.3}}>
@@ -20246,7 +20507,7 @@ function MainApp({authUser,onLogout,setUser,authToken}){
         {activeCoachFeedback&&showFeedbackRecap&&feedbackRecap&&<FeedbackRecapSheet recap={feedbackRecap} onClose={()=>setShowFeedbackRecap(false)}/>}
         {/* Session gardée montée (display:none) pour préserver la progression quand l'utilisateur navigue */}
         <div style={{height:'100%',overflow:'auto',display:screen==='session'?'block':'none'}}>
-          {sessionActive&&<SessionScreen workout={workout} onUpdateWorkout={setWorkout} onClose={()=>setScreen(null)} onFinish={()=>{setSessionActive(false);setFloatingRest(null);setSessionCoachFeedback(null);try{localStorage.removeItem(SESS_ACTIVE_KEY);localStorage.removeItem('pa_session_snap');}catch{}setCoachSessionTarget(null);setScreen(null);setShowCongrats(true);if(workout.tpMeta){const{programId,weekIndex,sessionIndex}=workout.tpMeta;apiCall('/api/training-programs/'+programId+'/progress',{method:'POST',body:{weekIndex,sessionIndex}}).catch(()=>{});}}} onImportPrograms={updateOwnProgram} onSaveSession={saveSession} history={coachSessionTarget?coachSessionTarget.history:history} firstName={coachSessionTarget?coachSessionTarget.athleteName:profile.firstName} targets={coachSessionTarget?{}:exerciseTargets} importedPrograms={importedPrograms} onRestUpdate={setFloatingRest} coachFeedback={coachSessionTarget?null:sessionFeedbackBanner}/>}
+          {sessionActive&&<SessionScreen workout={workout} onUpdateWorkout={setWorkout} onClose={()=>setScreen(null)} onFinish={()=>{setSessionActive(false);setFloatingRest(null);setSessionCoachFeedback(null);try{localStorage.removeItem(SESS_ACTIVE_KEY);localStorage.removeItem('pa_session_snap');}catch{}setCoachSessionTarget(null);setScreen(null);setShowCongrats(true);if(workout.tpMeta){const{programId,weekIndex,sessionIndex}=workout.tpMeta;apiCall('/api/training-programs/'+programId+'/progress',{method:'POST',body:{weekIndex,sessionIndex}}).catch(()=>{});}}} onImportPrograms={updateOwnProgram} onSaveSession={saveSession} history={coachSessionTarget?coachSessionTarget.history:history} firstName={coachSessionTarget?coachSessionTarget.athleteName:profile.firstName} targets={coachSessionTarget?{}:exerciseTargets} importedPrograms={importedPrograms} onRestUpdate={setFloatingRest} coachFeedback={coachSessionTarget?null:sessionFeedbackBanner} athleteId={coachSessionTarget?coachSessionTarget.athleteId:null}/>}
         </div>
         {screen==='editor'&&(
           <div style={{height:'100%',overflow:'auto'}}>

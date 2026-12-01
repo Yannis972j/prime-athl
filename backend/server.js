@@ -201,7 +201,7 @@ const FRONTEND_CANDIDATES = [
 const FRONTEND         = FRONTEND_CANDIDATES.find(p => fs.existsSync(p)) || FRONTEND_CANDIDATES[0];
 
 // ── DB en mémoire : Postgres = source de vérité, fichier local = cache de secours ──
-const DEFAULT_DB = { broadcasts: {}, users: {}, programs: {}, sessions: {}, invites: {}, nutritionPrograms: {}, nutritionLogs: {}, weightLogs: {}, messages: {}, messageReads: {}, progressPhotos: {}, pushSubscriptions: {}, savedPrograms: {}, premiumCodes: {}, freeFoodLogs: {}, customFoods: {}, sessionLibrary: {}, myLibrary: {}, plannedSessions: {}, pendingSessions: {}, trainingPrograms: {}, userPurchasedPrograms: {}, scheduleMoves: {}, sharedSessions: {}, scheduledPrograms: {} };
+const DEFAULT_DB = { machineSettings: {}, broadcasts: {}, users: {}, programs: {}, sessions: {}, invites: {}, nutritionPrograms: {}, nutritionLogs: {}, weightLogs: {}, messages: {}, messageReads: {}, progressPhotos: {}, pushSubscriptions: {}, savedPrograms: {}, premiumCodes: {}, freeFoodLogs: {}, customFoods: {}, sessionLibrary: {}, myLibrary: {}, plannedSessions: {}, pendingSessions: {}, trainingPrograms: {}, userPurchasedPrograms: {}, scheduleMoves: {}, sharedSessions: {}, scheduledPrograms: {} };
 
 // Reconstruit un objet DATA complet à partir d'un backup, en dérivant la liste des clés
 // de DEFAULT_DB (source unique de vérité) plutôt que de les recopier à la main à chaque
@@ -1570,6 +1570,7 @@ app.delete('/api/coach/athletes/:id', authRequired, coachOnly, (req, res) => {
   delete DATA.nutritionLogs[u.id];
   delete DATA.nutritionPrograms[u.id];
   delete DATA.weightLogs[u.id];
+  delete DATA.machineSettings[u.id];
   delete DATA.progressPhotos[u.id];
   delete DATA.scheduleMoves[u.id];
   // Supprimer les séances (keyées par sessionId, pas userId)
@@ -2276,12 +2277,23 @@ const VALID_EX_STYLES = ['SUPERSET', 'TRISET', 'ABDOS', 'CARDIO'];
 // direct par le coach) et style (hérité d'un import Excel/programme athlète, ex: un exercice
 // d'une séance importée que le coach corrige ensuite) — sans ça, éditer une séance qui portait
 // style/holdSeconds/restSeconds/cardio les effaçait silencieusement et définitivement.
+// Réglages machine d'un exercice (Siège / Dossier / Poulie · Rack / Pieds · Prise / Repère clé), texte court par champ.
+function sanitizeSetup(o) {
+  const out = {};
+  if (!o || typeof o !== 'object') return out;
+  for (const k of ['seat', 'back', 'pulley', 'grip', 'cue']) {
+    const v = typeof o[k] === 'string' ? o[k].replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+    if (v) out[k] = v;
+  }
+  return out;
+}
 function sanitizeCoachExercise(e) {
   const style = VALID_EX_STYLES.includes(e.style) ? e.style : undefined;
   const isCardio = e.groupType === 'cardio' || style === 'CARDIO';
   return {
     name: String(e.name || '').trim().slice(0, 120), muscle: e.muscle || '',
     ...(e.dropSet ? { dropSet: true } : {}),
+    ...(Object.keys(sanitizeSetup(e.setup)).length ? { setup: sanitizeSetup(e.setup) } : {}),
     brand: e.brand ? String(e.brand).slice(0, 60) : '',
     groupId: e.groupId ? String(e.groupId).slice(0, 40) : '',
     groupType: ['classic', 'superset', 'triset', 'cardio'].includes(e.groupType) ? e.groupType : 'classic',
@@ -2955,6 +2967,59 @@ app.post('/api/broadcasts/:id/seen', authRequired, (req, res) => {
   res.json({ ok: true });
 });
 
+// ── Réglages machine (Siège, Dossier, Poulie / Rack, Pieds / Prise) ──────────────────────────────────────
+// Le tableau du coach porte, par exercice, des réglages « à noter à la 1re séance » (ex. « Cran __ ») : les trous
+// (__) sont remplis UNE fois par l'athlète sur la machine, puis ré-affichés à chaque séance — et partagés entre toutes
+// les séances qui contiennent le même exercice. Stockage : DATA.machineSettings[athleteId][clé d'exercice] =
+//   { name, fields: { seat|back|pulley|grip|cue: ['5', …] (une valeur par « __ », dans l'ordre) }, updatedAt, by }.
+// La clé d'exercice est la clé normalisée calculée par le client (casse / accents / posture entre parenthèses).
+const MS_FIELDS = ['seat', 'back', 'pulley', 'grip', 'cue']; // cue = « Repère clé » (peut aussi contenir un trou)
+const MS_MAX_EXERCISES = 400, MS_MAX_BLANKS = 6, MS_VALUE_MAX = 40;
+function msEntries(userId) { return (DATA.machineSettings && DATA.machineSettings[userId]) || {}; }
+function msSave(userId, body, by) {
+  const key = typeof body?.key === 'string' ? body.key.trim().toLowerCase().slice(0, 80) : '';
+  if (!key) return { error: 'key_required' };
+  if (['__proto__', 'constructor', 'prototype'].includes(key)) return { error: 'invalid_key' };
+  const field = String(body?.field || '');
+  if (!MS_FIELDS.includes(field)) return { error: 'invalid_field' };
+  if (!Array.isArray(body?.values)) return { error: 'values_required' };
+  const values = body.values.slice(0, MS_MAX_BLANKS).map(v => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, MS_VALUE_MAX));
+  if (!DATA.machineSettings) DATA.machineSettings = {};
+  const all = DATA.machineSettings[userId] || (DATA.machineSettings[userId] = {});
+  if (!Object.hasOwn(all, key) && Object.keys(all).length >= MS_MAX_EXERCISES) return { error: 'too_many_exercises' };
+  const entry = Object.hasOwn(all, key) ? all[key] : (all[key] = { name: '', fields: {} });
+  if (typeof body.name === 'string' && body.name.trim()) entry.name = body.name.trim().slice(0, 100);
+  if (values.every(v => !v)) delete entry.fields[field]; else entry.fields[field] = values;
+  entry.updatedAt = Date.now();
+  entry.by = by;
+  if (!Object.keys(entry.fields).length) delete all[key];
+  return { ok: true, entry: all[key] || null };
+}
+app.get('/api/machine-settings', authRequired, (req, res) => {
+  res.json({ settings: msEntries(req.user.id) });
+});
+app.put('/api/machine-settings', authRequired, (req, res) => {
+  const r = msSave(req.user.id, req.body, 'athlete');
+  if (r.error) return res.status(400).json({ error: r.error });
+  persist();
+  res.json({ ok: true, entry: r.entry });
+});
+// Coach : lire / corriger les réglages de SES athlètes (par ex. noter la machine lui-même, ou jouer une séance pour lui).
+app.get('/api/coach/athletes/:athleteId/machine-settings', authRequired, coachOnly, (req, res) => {
+  const a = DATA.users[req.params.athleteId];
+  if (!a || a.coachId !== req.user.id) return res.status(404).json({ error: 'athlete_not_found' });
+  res.json({ settings: msEntries(a.id) });
+});
+app.put('/api/coach/athletes/:athleteId/machine-settings', authRequired, coachOnly, (req, res) => {
+  const a = DATA.users[req.params.athleteId];
+  if (!a || a.coachId !== req.user.id) return res.status(404).json({ error: 'athlete_not_found' });
+  const r = msSave(a.id, req.body, 'coach');
+  if (r.error) return res.status(400).json({ error: r.error });
+  persist();
+  io.to('user:' + a.id).emit('machine-settings-updated', { key: String(req.body.key || '').toLowerCase().slice(0, 80) });
+  res.json({ ok: true, entry: r.entry });
+});
+
 // ── Test email (main coach only) ────────────────────
 app.post('/api/admin/test-email', authRequired, coachOnly, mainCoachOnly, async (req, res) => {
   try {
@@ -3127,6 +3192,7 @@ app.post('/api/admin/reject/:userId', authRequired, coachOnly, mainCoachOnly, (r
   delete DATA.nutritionLogs?.[u.id];
   delete DATA.nutritionPrograms?.[u.id];
   delete DATA.weightLogs?.[u.id];
+  delete DATA.machineSettings?.[u.id];
   delete DATA.progressPhotos?.[u.id];
   delete DATA.scheduleMoves?.[u.id];
   delete DATA.freeFoodLogs?.[u.id];
