@@ -3360,13 +3360,13 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
           {!allExDone&&!(ex.style==='CARDIO'&&ex.cardio)&&(
             <div style={{display:'flex',gap:12,justifyContent:'center',marginBottom:32}}>
               {/* ── POIDS ── */}
-              <div style={{flex:1,padding:'16px 8px',borderRadius:18,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.1)',textAlign:'center'}}>
+              <div style={{flex:1,minWidth:0,padding:'16px 6px',borderRadius:18,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.1)',textAlign:'center'}}>
                 <div style={{fontSize:11,color:T.textFaint,fontWeight:700,letterSpacing:0.8,textTransform:'uppercase',marginBottom:10}}>Poids</div>
-                <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:4}}>
-                  <button onClick={()=>updSet(currentEx,nextSetIdx,{weight:Math.max(0,(parseFloat(set.weight)||0)-1)})} style={{width:48,height:52,borderRadius:13,border:'none',background:'rgba(255,255,255,0.07)',color:T.text,fontSize:26,fontWeight:600,cursor:'pointer',flexShrink:0}}>−</button>
+                <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:4,minWidth:0}}>
+                  <button onClick={()=>updSet(currentEx,nextSetIdx,{weight:Math.max(0,(parseFloat(set.weight)||0)-1)})} style={{width:42,height:52,borderRadius:13,border:'none',background:'rgba(255,255,255,0.07)',color:T.text,fontSize:26,fontWeight:600,cursor:'pointer',flexShrink:0}}>−</button>
                   <NumField value={set.weight||0} decimal placeholder="0" onCommit={v=>updSet(currentEx,nextSetIdx,{weight:v})}
-                    style={{width:110,height:52,background:'rgba(255,255,255,0.06)',border:'1px solid rgba(255,255,255,0.12)',borderRadius:13,color:'#fff',fontSize:28,fontWeight:800,textAlign:'center',outline:'none',fontVariantNumeric:'tabular-nums',padding:0,letterSpacing:1}}/>
-                  <button onClick={()=>updSet(currentEx,nextSetIdx,{weight:(parseFloat(set.weight)||0)+1})} style={{width:48,height:52,borderRadius:13,border:'none',background:'rgba(255,255,255,0.07)',color:T.text,fontSize:26,fontWeight:600,cursor:'pointer',flexShrink:0}}>+</button>
+                    style={{flex:1,minWidth:0,width:'100%',maxWidth:110,height:52,background:'rgba(255,255,255,0.06)',border:'1px solid rgba(255,255,255,0.12)',borderRadius:13,color:'#fff',fontSize:28,fontWeight:800,textAlign:'center',outline:'none',fontVariantNumeric:'tabular-nums',padding:0,letterSpacing:1}}/>
+                  <button onClick={()=>updSet(currentEx,nextSetIdx,{weight:(parseFloat(set.weight)||0)+1})} style={{width:42,height:52,borderRadius:13,border:'none',background:'rgba(255,255,255,0.07)',color:T.text,fontSize:26,fontWeight:600,cursor:'pointer',flexShrink:0}}>+</button>
                 </div>
                 <div style={{fontSize:10,color:T.textFaint,fontWeight:600,marginTop:6}}>kg</div>
               </div>
@@ -3395,13 +3395,13 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                   ))}
                 </div>
               ):(
-                <div style={{flex:1,padding:'16px 8px',borderRadius:18,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.1)',textAlign:'center'}}>
+                <div style={{flex:1,minWidth:0,padding:'16px 6px',borderRadius:18,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.1)',textAlign:'center'}}>
                   <div style={{fontSize:11,color:T.textFaint,fontWeight:700,letterSpacing:0.8,textTransform:'uppercase',marginBottom:10}}>Reps</div>
-                  <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:4}}>
-                    <button onClick={()=>updSet(currentEx,nextSetIdx,{reps:Math.max(0,(parseFloat(set.reps)||0)-1)})} style={{width:48,height:52,borderRadius:13,border:'none',background:'rgba(255,255,255,0.07)',color:T.text,fontSize:26,fontWeight:600,cursor:'pointer',flexShrink:0}}>−</button>
+                  <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:4,minWidth:0}}>
+                    <button onClick={()=>updSet(currentEx,nextSetIdx,{reps:Math.max(0,(parseFloat(set.reps)||0)-1)})} style={{width:42,height:52,borderRadius:13,border:'none',background:'rgba(255,255,255,0.07)',color:T.text,fontSize:26,fontWeight:600,cursor:'pointer',flexShrink:0}}>−</button>
                     <NumField value={set.reps||0} placeholder="0" onCommit={v=>updSet(currentEx,nextSetIdx,{reps:v})}
-                      style={{width:110,height:52,background:'rgba(255,255,255,0.06)',border:'1px solid rgba(255,255,255,0.12)',borderRadius:13,color:'#fff',fontSize:28,fontWeight:800,textAlign:'center',outline:'none',fontVariantNumeric:'tabular-nums',padding:0,letterSpacing:1}}/>
-                    <button onClick={()=>updSet(currentEx,nextSetIdx,{reps:(parseFloat(set.reps)||0)+1})} style={{width:48,height:52,borderRadius:13,border:'none',background:'rgba(255,255,255,0.07)',color:T.text,fontSize:26,fontWeight:600,cursor:'pointer',flexShrink:0}}>+</button>
+                      style={{flex:1,minWidth:0,width:'100%',maxWidth:110,height:52,background:'rgba(255,255,255,0.06)',border:'1px solid rgba(255,255,255,0.12)',borderRadius:13,color:'#fff',fontSize:28,fontWeight:800,textAlign:'center',outline:'none',fontVariantNumeric:'tabular-nums',padding:0,letterSpacing:1}}/>
+                    <button onClick={()=>updSet(currentEx,nextSetIdx,{reps:(parseFloat(set.reps)||0)+1})} style={{width:42,height:52,borderRadius:13,border:'none',background:'rgba(255,255,255,0.07)',color:T.text,fontSize:26,fontWeight:600,cursor:'pointer',flexShrink:0}}>+</button>
                   </div>
                   <div style={{fontSize:10,color:T.textFaint,fontWeight:600,marginTop:6}}>répétitions</div>
                 </div>
