@@ -11,7 +11,7 @@
 // lui-même via POST /api/coach/sessions/:id/feedback.
 import crypto from 'node:crypto';
 
-export const DRAFT_MODEL = 'claude-opus-5-5';
+export const DRAFT_MODEL = 'claude-sonnet-5-5';
 export const DRAFT_MAX_CHARS = 1000;          // même limite que le feedback coach envoyé
 const DEFAULT_TIMEOUT_MS = 90_000;            // délai total maximum d'une génération (relances SDK incluses)
 

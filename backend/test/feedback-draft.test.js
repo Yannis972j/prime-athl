@@ -150,7 +150,7 @@ describe('règles de charge (exemples réels du coach)', () => {
 const mock = { mode: 'ok', calls: [], delayMs: 0 };
 let mockSrv, mockUrl;
 const okBody = (text, checks = []) => ({
-  id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn',
+  id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', stop_reason: 'end_turn',
   content: [{ type: 'text', text: JSON.stringify({ feedback: text, a_verifier: checks }) }],
   usage: { input_tokens: 10, output_tokens: 10 },
 });
@@ -224,7 +224,7 @@ describe('brouillon IA : cycle de vie complet', () => {
     assert.equal(d.stale, false);
     // requête envoyée : bon modèle, sortie JSON contrainte, décisions calculées, cardio exclu
     const call = mock.calls.at(-1);
-    assert.equal(call.body.model, 'claude-opus-5-5');
+    assert.equal(call.body.model, 'claude-sonnet-5-5');
     assert.equal(call.body.output_config.format.type, 'json_schema');
     assert.equal(call.body.fallbacks, 'default');
     const prompt = call.body.messages[0].content;

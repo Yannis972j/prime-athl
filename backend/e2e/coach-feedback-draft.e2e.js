@@ -25,7 +25,7 @@ before(async () => {
         const reply = () => {
           if (mock.mode === '500') { res.writeHead(500, { 'content-type': 'application/json', 'x-should-retry': 'false' }); return res.end('{"type":"error","error":{"type":"api_error","message":"boom"}}'); }
           res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ id: 'msg_e2e', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 },
+          res.end(JSON.stringify({ id: 'msg_e2e', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 },
             content: [{ type: 'text', text: JSON.stringify({ feedback: DRAFT, a_verifier: ['Écarté haltères : 10 kg noté, vérifier si c\'est par main ou le total des deux haltères.'] }) }] }));
         };
         mock.delayMs ? setTimeout(reply, mock.delayMs) : reply();
