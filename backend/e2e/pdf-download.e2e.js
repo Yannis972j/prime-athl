@@ -64,6 +64,31 @@ test('athlète : « Visionner séance » → bouton PDF télécharge un vrai PDF
   await ctx.close();
 });
 
+test('coach : séance terminée d\'un élève → bouton PDF télécharge la fiche avec le nom de l\'élève', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 1000 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, acceptDownloads: true });
+  await route(ctx);
+  const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
+  const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  let dialog = null; pg.on('dialog', d => { dialog = d.message(); d.dismiss(); });
+  await pg.goto(srv.baseUrl + '/Muscu.html');
+  await pg.fill('input[type=email]', MAIN_COACH_EMAIL); await pg.fill('input[type=password]', MAIN_COACH_PASSWORD); await pg.keyboard.press('Enter');
+  await pg.waitForTimeout(3000);
+  const click = async (t, to = 2500) => { try { await pg.getByText(t, { exact: false }).first().click({ timeout: to }); await pg.waitForTimeout(800); return true; } catch { return false; } };
+  await click('Pdf Test'); await click('Séances');
+  await pg.getByText('‹', { exact: true }).first().click(); await pg.waitForTimeout(400);
+  await pg.locator(`[data-cal-date="${iso(10).slice(0, 10)}"]`).click(); await pg.waitForTimeout(600);
+  await pg.getByText('Voir', { exact: true }).first().click(); await pg.waitForTimeout(1000);
+  const btn = pg.getByRole('button', { name: 'Télécharger la séance en PDF' });
+  await btn.waitFor();
+  const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 10000 }), btn.click()]);
+  const d = await readDownload(dl); isPdf(d); contenu(d);
+  assert.match(d.name, /^seance-pdf-test-jambes-cardio-/, 'nom de l\'élève dans le nom du fichier');
+  assert.match(d.text, /Pdf Test/, 'nom de l\'élève sur la fiche');
+  assert.equal(dialog, null, 'aucune alerte d\'erreur : ' + dialog);
+  assert.deepEqual(errs, []);
+  await ctx.close();
+});
+
 test('page publique d\'une séance partagée : « Télécharger en PDF » télécharge un PDF et incrémente le compteur', async () => {
   const sh = await api(srv.baseUrl, 'POST', `/api/sessions/${sid}/share`, { token: atok });
   assert.equal(sh.status, 200);

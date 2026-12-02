@@ -320,6 +320,9 @@
     var d = new Date(s.date);
     var meta = isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     meta = meta ? meta.charAt(0).toUpperCase() + meta.slice(1) : '';
+    // Export côté coach : le nom de l'élève précède la date (« Lucas Martin · Lundi 1 décembre 2026 »).
+    var athlete = h.athleteName ? String(h.athleteName).trim() : '';
+    if (athlete) meta = meta ? athlete + ' · ' + meta : athlete;
     var kpis = [];
     if (s.totalVolume) kpis.push({ value: num(s.totalVolume), unit: 'kg', label: 'Volume total' });
     if (s.duration) kpis.push({ value: String(s.duration), unit: 'min', label: 'Durée' });
@@ -369,7 +372,7 @@
       font(doc, 10, false, true); ink(doc, C.mute); doc.text('Aucun exercice dans cette séance.', M, b.y + 4);
       b.y += 10;
     }
-    if (s.notes) quoteCard(b, 'Mon ressenti', s.notes, C.copper);
+    if (s.notes) quoteCard(b, athlete ? 'Ressenti de ' + athlete.split(' ')[0] : 'Mon ressenti', s.notes, C.copper);
     if (s.coachFeedback) quoteCard(b, 'Feedback du coach', s.coachFeedback, C.blue);
     return b.finish();
   }
