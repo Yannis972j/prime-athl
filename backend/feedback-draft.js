@@ -244,6 +244,29 @@ export function buildPrompt({ session, analysis, athleteFirstName = '', coachFir
   return `Voici la séance à commenter (JSON) :\n\n${JSON.stringify(payload, null, 1)}\n\nRédige le brouillon de feedback.`;
 }
 
+// Séance précédente à donner au modèle : même athlète, même nom, antérieure, hors décharge — ET avec du
+// contenu commun. Le nom seul ne suffit pas : un jour importé sans titre héritait du titre du jour d'avant
+// (PEC/DOS nommé « JAMBES ») et le brouillon comparait à une séance jambes. Même règle que le récap
+// (buildSessionComparison, Muscu.html) : d'abord la plus récente qui reprend au moins la moitié des
+// exercices, sinon la plus récente qui en partage un, sinon aucune.
+const exKey = e => norm(String(e?.name || '').replace(/\([^)]*\)/g, ' '));
+const workNames = sess => new Set((sess?.exercises || [])
+  .filter(e => e?.name && !isCardioEx(e) && (e.holdSeconds > 0 ? (e.sets || []).length > 0 : (e.sets || []).some(x => +x.reps > 0 || +x.repsL > 0 || +x.repsR > 0 || x.done === true)))
+  .map(exKey));
+export function pickPreviousSession(session, sessions) {
+  if (!session) return null;
+  const key = norm(session.name);
+  const t = new Date(session.date).getTime();
+  const list = (sessions || [])
+    .filter(x => x && x.userId === session.userId && x.id !== session.id && !x.deload && norm(x.name) === key && new Date(x.date).getTime() < t)
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+  const mine = workNames(session);
+  if (!mine.size) return list[0] || null; // séance sans muscu (cardio seul) : la dernière du même nom
+  const shared = x => { const n = workNames(x); let k = 0; for (const m of mine) if (n.has(m)) k++; return { k, size: n.size }; };
+  return list.find(x => { const o = shared(x); return o.k > 0 && o.k * 2 >= Math.min(mine.size, o.size); })
+    || list.find(x => shared(x).k > 0) || null;
+}
+
 // Résumé compact de la séance précédente du même nom (pour voir une montée déjà faite, une régression…).
 export function summarizePrevious(prev) {
   if (!prev) return null;
@@ -401,10 +424,7 @@ export function createDraftService({
         const coach = D.users[athlete.coachId] || {};
         const analysis = analyzeSession(session, { programData: D.programs?.[session.userId]?.data || null });
         if (!analysis.actionable) throw new DraftError('nothing_to_comment');
-        const key = norm(session.name);
-        const previous = Object.values(D.sessions)
-          .filter(x => x.userId === session.userId && x.id !== sessionId && norm(x.name) === key && new Date(x.date) < new Date(session.date))
-          .sort((a, b) => new Date(b.date) - new Date(a.date))[0] || null;
+        const previous = pickPreviousSession({ ...session, id: sessionId }, Object.values(D.sessions));
         const prompt = buildPrompt({
           session, analysis, previous: summarizePrevious(previous),
           athleteFirstName: String(athlete.firstName || '').trim(),

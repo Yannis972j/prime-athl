@@ -1259,9 +1259,13 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
 
       // Titre de bloc « JEUDI — ÉPAULES B · VOLUME… » (jour + séparateur + titre) : c'est un TITRE (le jour est
       // repris par les lignes suivantes). Avant, il était ignoré et le jeudi gardait le titre du mercredi.
+      // Même chose SANS séparateur (« MERCREDI PEC DOS TRICEPS ») : la ligne était ignorée et le mercredi héritait du
+      // titre du mardi (« JAMBES »). Le reste doit commencer par une lettre : « LUNDI 12 MAI » n'est pas un titre.
       const DAY_TITLE_SEP = /^\s*[—–\-:·|]\s*\S/;
-      const isDayTitle = a => { const up = a.toUpperCase(); return DAYS.some(d => up.startsWith(d) && DAY_TITLE_SEP.test(up.slice(d.length))); };
-      const categoryTitle = a => isDayTitle(a) ? a.replace(/^\S+\s*[—–\-:·|]\s*/, '').trim() : a;
+      const DAY_TITLE_SPACE = /^\s+[A-ZÀ-Ÿ]/;
+      const titleDay = a => { const up = a.toUpperCase(); return DAYS.find(d => up.startsWith(d) && (DAY_TITLE_SEP.test(up.slice(d.length)) || DAY_TITLE_SPACE.test(up.slice(d.length)))) || null; };
+      const isDayTitle = a => !!titleDay(a);
+      const categoryTitle = a => { const d = titleDay(a); return d ? a.slice(d.length).replace(/^\s*[—–\-:·|]?\s*/, '').trim() : a; };
       const isCategoryRow = (row, colJour) => {
         const a = String(row[0]||'').trim();
         if (!a || a === '_') return false;
@@ -1342,11 +1346,22 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
         // Libellé du bloc/circuit courant ("ÉCHAUFFEMENT", "CIRCUIT 2"…) hérité sur les lignes
         // suivantes de la cellule fusionnée, comme lastExplicitStyle/lastRestStr.
         let lastBlockLabel = null;
+        // Jour qui a déjà « pris » le titre courant. Un titre de bloc ne vaut que pour UN jour : un jour sans sa
+        // propre ligne titre n'hérite plus du titre du jour précédent (ex : mercredi PEC/DOS nommé « JAMBES »
+        // comme le mardi, donc comparé aux séances jambes). Il est alors nommé d'après ses muscles.
+        let titleOwnerDay = null;
+        const untitledDays = [];
+        const staleTitle = () => !!(currentDay && titleOwnerDay && titleOwnerDay !== currentDay);
 
         // Ajoute un exercice à son jour (ou à la Bibliothèque si le bloc n'a pas de jour) + à la vue par catégorie.
         const pushExercise = exercise => {
           if (currentDay) {
-            if (!sheetData[currentDay]) sheetData[currentDay] = {category:currentCategory, exercises:[]};
+            if (!sheetData[currentDay]) {
+              const stale = staleTitle();
+              if (stale) untitledDays.push(currentDay);
+              else if (currentCategory) titleOwnerDay = currentDay;
+              sheetData[currentDay] = {category:stale ? '' : currentCategory, exercises:[]};
+            }
             sheetData[currentDay].exercises.push(exercise);
           } else {
             // Bloc SANS jour (ex: séance "TERREVILLE" en tête de fichier, avant tout LUNDI…) :
@@ -1383,7 +1398,7 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
         rows.forEach((row, rowIdx) => {
           if (!row || row.every(c => !String(c||'').trim())) return;
           if (isHeaderRow(row)) { flushDrop(); detectCols(row); return; }
-          if (isCategoryRow(row, colJour)) { flushDrop(); currentCategory = categoryTitle(String(row[0]).trim()); lastMuscle = ''; lastBlockLabel = null; lastRepsTxt = ''; return; }
+          if (isCategoryRow(row, colJour)) { flushDrop(); currentCategory = categoryTitle(String(row[0]).trim()); titleOwnerDay = null; lastMuscle = ''; lastBlockLabel = null; lastRepsTxt = ''; return; }
 
           // Lit le texte d'une cellule cardio en gérant les plages "4-5" auto-converties
           // en dates par Excel (serial 46146 = 4 mai → on reconstitue "4-5" en jour-mois).
@@ -1439,7 +1454,7 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
           // Muscle valide = texte non numérique (une cellule numérique = charge mise par erreur).
           // Cellule vide → on hérite du muscle du bloc (cellule fusionnée), sinon le titre du bloc.
           const muscleValid = muscleRaw && isNaN(parseFloat(muscleRaw));
-          const muscleName = muscleValid ? muscleRaw : (lastMuscle || currentCategory);
+          const muscleName = muscleValid ? muscleRaw : (lastMuscle || (staleTitle() ? '' : currentCategory));
           if (muscleValid) lastMuscle = muscleRaw;
           const seriesNum = parseFloat(String(row[colSeries]||'').replace(',','.'));
 
@@ -1556,6 +1571,13 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
             if (daylessData[k].exercises.length) librarySessions.push(daylessData[k]);
           }
         }
+        // Jours sans ligne titre : nommés d'après leurs muscles — on le dit, pour que le coach ajoute un titre.
+        if (!categoryFallback) untitledDays.forEach(day => {
+          const d = sheetData[day];
+          if (!d || d.category) return;
+          const muscles = [...new Set(d.exercises.map(e => String(e.muscle || '').trim()).filter(Boolean))].slice(0, 3).join(' / ');
+          warnings.push(`Feuille "${sheetName}" : ${day} n'a pas de ligne titre — séance nommée « ${muscles || day} ». Ajoute un titre au-dessus du jour (ex : « ${day} — PEC / DOS ») pour la nommer toi-même.`);
+        });
         // Filet : en mode programme, une ligne d'exercice ne doit atterrir NI dans sheetData
         // (jour) NI dans daylessData (bloc sans jour) que si un bug l'a perdue — on avertit alors.
         if (!categoryFallback) {
@@ -7451,10 +7473,16 @@ function buildSessionComparison(target,history,extraRange){
   // servir de référence : tout apparaissait « NEW » avec un faux « même niveau ». On préfère donc,
   // pour une séance de muscu : (1) la plus récente qui partage au moins un exercice, (2) à défaut la
   // plus récente qui contient du vrai travail de muscu, (3) sinon aucune → « première séance ».
+  // Le nom seul ne suffit pas : un jour importé sans titre héritait du titre du jour précédent (PEC/DOS nommé
+  // « JAMBES »), et la séance se comparait à une séance jambes sans aucun exercice commun. On prend donc :
+  // (1) la plus récente qui reprend au moins la MOITIÉ des exercices (même séance), (2) à défaut la plus
+  // récente qui en partage au moins un, (3) sinon aucune → « première séance ». Plus de repli sur une séance
+  // du même nom sans exercice commun.
   let prev;
   if(targetHasStrength){
-    prev=candidates.find(c=>{const n=strengthNames(c);for(const k of tNames)if(n.has(k))return true;return false;})
-      ||candidates.find(c=>strengthNames(c).size>0)||null;
+    const shared=c=>{const n=strengthNames(c);let k=0;for(const x of tNames)if(n.has(x))k++;return{k,size:n.size};};
+    prev=candidates.find(c=>{const o=shared(c);return o.k>0&&o.k*2>=Math.min(tNames.size,o.size);})
+      ||candidates.find(c=>shared(c).k>0)||null;
   }else prev=candidates[0]||null; // séance 100 % cardio : on compare à la dernière du même nom
   const curVolTotal=sessionVolumeOf(target);
   const volumeVsPrev=prev?{current:curVolTotal,previous:sessionVolumeOf(prev)}:null;
