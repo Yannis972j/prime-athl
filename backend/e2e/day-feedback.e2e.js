@@ -39,9 +39,14 @@ async function login(email, pw) {
   await pg.waitForTimeout(3500);
   return { ctx, pg, errs };
 }
+// Le calendrier s'ouvre sur le mois courant ; on mémorise le mois affiché (par page) pour que deux goDay successifs
+// ne reculent pas deux fois quand les séances sont dans le mois précédent (début de mois).
+const monthIdx = d => { const m = mq(d); return m.getUTCFullYear() * 12 + m.getUTCMonth(); };
+const shown = new WeakMap();
 const goDay = async (pg, d) => {
-  const now = mq(new Date()), want = mq(d);
-  for (let i = 0; i < (now.getUTCFullYear() - want.getUTCFullYear()) * 12 + now.getUTCMonth() - want.getUTCMonth(); i++) { await pg.getByText('‹', { exact: true }).first().click(); await pg.waitForTimeout(300); }
+  const from = shown.has(pg) ? shown.get(pg) : monthIdx(new Date()), to = monthIdx(d);
+  for (let i = 0; i < Math.abs(from - to); i++) { await pg.getByText(from > to ? '‹' : '›', { exact: true }).first().click(); await pg.waitForTimeout(300); }
+  shown.set(pg, to);
   await pg.locator(`[data-cal-date="${key(d)}"]`).click(); await pg.waitForTimeout(800);
 };
 
@@ -49,8 +54,8 @@ test('athlète : le feedback est sur la carte du jour de la séance, avec un rep
   const { ctx, pg, errs } = await login('df@test.local', PW);
   try { const m = pg.getByText(/^Merci/).first(); await m.waitFor({ timeout: 4000 }); await m.evaluate(el => el.click()); await pg.waitForTimeout(600); } catch {}
   for (const t of ['Passer', 'Plus tard', 'Coaching', 'Séances']) { try { await pg.getByText(t, { exact: false }).first().click({ timeout: 1500 }); await pg.waitForTimeout(700); } catch {} }
-  assert.equal(await pg.getByTestId('cal-feedback-dot').count(), 1, 'un seul jour a un feedback');
   await goDay(pg, dayAgo(2));
+  assert.equal(await pg.getByTestId('cal-feedback-dot').count(), 1, 'un seul jour a un feedback');
   assert.match(await pg.getByTestId('day-feedback').innerText(), /feedback de yannis[\s\S]*Très belle séance, technique propre\.\nContinue !/i);
   await goDay(pg, dayAgo(4));
   assert.equal(await pg.getByTestId('day-feedback').count(), 0, 'pas de feedback ce jour-là');
