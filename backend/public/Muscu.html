@@ -7174,6 +7174,11 @@ function programRangeMap(programData){
 // sert au récap coach à afficher OBJ. REPS quand la séance sauvegardée ne porte pas repsStr
 // (vieilles séances validées avant que le champ soit propagé, ou 2e exo d'un superset dont
 // l'inheritance parser n'était pas encore en place au moment du save).
+// Fourchette de reps d'un exercice de séance (« 12-15 ») : celle enregistrée avec la séance, sinon celle du
+// programme actuel de l'athlète (repsStrMap, cf. programRepsStrMap). Partagée par le récap coach et le PDF.
+function exRepsRangeStr(e,repsStrMap){
+  return e.repsStr||e.sets?.[0]?.targetStr||(e.sets?.[0]?.target?String(e.sets[0].target):'')||(repsStrMap?.[normExerciseName(e.name)]||'');
+}
 function programRepsStrMap(programData){
   const map={};
   const note=(name,str)=>{const n=normExerciseName(name);if(!n||map[n])return;const s=String(str||'').trim();if(s&&/\d/.test(s))map[n]=s;};
@@ -7581,17 +7586,21 @@ function savePdfCompat(doc,filename){
   }
 }
 
-function exportSessionPDF(session){
+// opts.athleteName : export depuis l'espace coach (séance d'un élève) → nom de l'élève sur la fiche et dans le fichier.
+// opts.repsStrMap : fourchettes du programme de l'élève, pour les séances qui n'ont pas enregistré la leur.
+function exportSessionPDF(session,opts={}){
   // Mise en page, charte et logo : public/pdf-brand.js (partagé avec la page de partage).
   window.paEnsurePdf().then(()=>{
    const {jsPDF}=window.jspdf;
    window.PrimePDF.whenReady(()=>{
     let doc;
     try{
-      doc=window.PrimePDF.session(jsPDF,session,{groupExercisesByType,exType,cardioHasVal,fixCardioVal,cardioDuree:cardioDureeLabel,fmtHoldDuration,cardioDistanceTotal,fmtDistanceM});
+      doc=window.PrimePDF.session(jsPDF,session,{groupExercisesByType,exType,cardioHasVal,fixCardioVal,cardioDuree:cardioDureeLabel,fmtHoldDuration,cardioDistanceTotal,fmtDistanceM,athleteName:opts.athleteName||'',isUnilateral:isUnilateralEx,repsRangeStr:e=>exRepsRangeStr(e,opts.repsStrMap)});
     }catch(e){console.error('exportSessionPDF:',e);alert('Impossible de générer le PDF.');return;}
     const d=new Date(session.date);
-    const fname=`seance-${(session.name||'session').replace(/\s+/g,'-').toLowerCase()}${isNaN(d)?'':'-'+d.toISOString().slice(0,10)}.pdf`;
+    const slug=t=>String(t||'').trim().replace(/[\s-]+/g,'-').toLowerCase();
+    const who=opts.athleteName?slug(opts.athleteName)+'-':'';
+    const fname=`seance-${who}${slug(session.name)||'session'}${isNaN(d)?'':'-'+d.toISOString().slice(0,10)}.pdf`;
     savePdfCompat(doc,fname);
    });
   }).catch(window.paPdfError);
@@ -10971,7 +10980,7 @@ function NutritionEditor({athleteId,athleteName,initialPlan,assignedAt,onSaved,o
 }
 
 // ── Athlete Calendar Summary (coach view) ─────────────────
-function AthleteCalendarSummary({sessions,program,nutriHistory,nutriPlan,mode='all',moves,athleteId,athleteName,athleteGender='',editable=false,onMovesChange,onSessionPlanned,onDeleteSession,plannedSessions}){
+function AthleteCalendarSummary({sessions,program,nutriHistory,nutriPlan,mode='all',moves,athleteId,athleteName,athleteFullName='',athleteGender='',editable=false,onMovesChange,onSessionPlanned,onDeleteSession,plannedSessions}){
   const now=new Date();
   const[calYear,setCalYear]=React.useState(now.getFullYear());
   const[calMonth,setCalMonth]=React.useState(now.getMonth());
@@ -11089,7 +11098,7 @@ function AthleteCalendarSummary({sessions,program,nutriHistory,nutriPlan,mode='a
           onClose={()=>setPlanSession(null)} onDone={()=>onSessionPlanned&&onSessionPlanned()}/>
       )}
       {viewSession&&ReactDOM.createPortal(
-        <CoachSessionModal s={viewSession} athleteId={athleteId} athleteName={athleteName} athleteGender={athleteGender} history={sessions} initialTab={viewSessionTab} repsRange={repsMaxMap} repsStrMap={repsStrMap} onClose={()=>setViewSession(null)} onFeedbackSaved={()=>{setViewSession(null);onSessionPlanned&&onSessionPlanned();}} onRefresh={()=>{onSessionPlanned&&onSessionPlanned();}}/>,
+        <CoachSessionModal s={viewSession} athleteId={athleteId} athleteName={athleteName} athleteFullName={athleteFullName} athleteGender={athleteGender} history={sessions} initialTab={viewSessionTab} repsRange={repsMaxMap} repsStrMap={repsStrMap} onClose={()=>setViewSession(null)} onFeedbackSaved={()=>{setViewSession(null);onSessionPlanned&&onSessionPlanned();}} onRefresh={()=>{onSessionPlanned&&onSessionPlanned();}}/>,
         document.body
       )}
       {/* Assigner : envoyer la séance de ce jour à l'athlète (regroupé ici depuis l'ancienne liste). */}
@@ -12678,7 +12687,7 @@ function CardioSeriesTable({ex}){
   );
 }
 
-function CoachSessionModal({s:sProp,athleteId,athleteName,athleteGender='',athleteProfile=null,history,blockSources,onClose,onFeedbackSaved,onRefresh,initialTab,repsRange,repsStrMap}){
+function CoachSessionModal({s:sProp,athleteId,athleteName,athleteFullName='',athleteGender='',athleteProfile=null,history,blockSources,onClose,onFeedbackSaved,onRefresh,initialTab,repsRange,repsStrMap}){
   // Nom surchargé localement après un renommage : la séance (et donc la comparaison « Dernière fois »)
   // se recalcule tout de suite, sans attendre que le parent recharge sa liste.
   const[nameOv,setNameOv]=React.useState(null);
@@ -12795,6 +12804,11 @@ function CoachSessionModal({s:sProp,athleteId,athleteName,athleteGender='',athle
               <div style={{marginBottom:4}}><SessionNameEditor name={s.name} suggestions={(history||[]).filter(h=>h&&h.id!==s.id).map(h=>h.name)} titleStyle={{fontSize:17,fontWeight:700}} onSave={renameSession}/></div>
               <div style={{fontSize:12,color:T.textDim}}>{s.date?new Date(s.date).toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):''}</div>
             </div>
+            {/* Fiche PDF de la séance terminée de l'élève (même mise en page que côté athlète) : nom complet si le profil est connu, sinon le prénom. */}
+            <button onClick={()=>exportSessionPDF(s,{repsStrMap,athleteName:athleteFullName||[athleteProfile?.firstName,athleteProfile?.lastName].filter(Boolean).join(' ')||athleteName})} aria-label="Télécharger la séance en PDF" title="Télécharger en PDF" style={{height:32,padding:'0 12px',borderRadius:10,border:'1px solid rgba(var(--brand-rgb),0.35)',background:'rgba(var(--brand-rgb),0.1)',color:T.brand,fontSize:12,fontWeight:700,display:'flex',alignItems:'center',justifyContent:'center',gap:6,cursor:'pointer',flexShrink:0,whiteSpace:'nowrap'}}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              PDF
+            </button>
             <button onClick={onClose} style={{width:32,height:32,borderRadius:10,border:'1px solid rgba(255,255,255,0.12)',background:'rgba(255,255,255,0.06)',color:T.textFaint,fontSize:18,display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer',flexShrink:0}}>×</button>
           </div>
           {/* Stats row */}
@@ -13098,7 +13112,7 @@ function CoachSessionModal({s:sProp,athleteId,athleteName,athleteGender='',athle
                               // Fallback sur le programme actuel de l'athlète (repsStrMap) si la
                               // séance sauvegardée n'a pas propagé repsStr — cas des vieilles séances
                               // ou d'un 2e exo de superset dont l'inheritance parser était absente.
-                              const rangeStr=e.repsStr||e.sets?.[0]?.targetStr||(e.sets?.[0]?.target?String(e.sets[0].target):'')||(repsStrMap?.[normExerciseName(e.name)]||'');
+                              const rangeStr=exRepsRangeStr(e,repsStrMap);
                               const nums=rangeStr?String(rangeStr).match(/\d+/g):null;
                               const rangeMin=nums&&nums.length?Math.min(...nums.map(Number)):null;
                               const rangeMax=nums&&nums.length?Math.max(...nums.map(Number)):null;
@@ -15192,6 +15206,7 @@ function CoachScreen({authToken,authUser,initialCoachView,initialProgramEditId,o
               mode="sport"
               athleteId={a.id}
               athleteName={a.firstName||a.email.split('@')[0]}
+              athleteFullName={[a.firstName,a.lastName].filter(Boolean).join(' ')}
               athleteGender={a.gender||''}
               moves={a.scheduleMoves}
               plannedSessions={a.plannedSessions}

@@ -12,7 +12,7 @@ const EMAIL = 'e2e-pdf@test.local', PW = 'longenough1';
 const pm = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
 const iso = d => `${pm.getFullYear()}-${String(pm.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}T12:00:00.000Z`;
 const exercises = [
-  { name: 'Squat', muscle: 'JAMBES', style: 'CLASSIQUE', groupType: 'classic', sets: [{ weight: 100, reps: 8, done: true }, { weight: 100, reps: 7, done: true }] },
+  { name: 'Squat', muscle: 'JAMBES', style: 'CLASSIQUE', groupType: 'classic', repsStr: '8-10', sets: [{ weight: 100, reps: 8, done: true }, { weight: 100, reps: 7, done: true }] },
   { name: 'Gainage', muscle: 'ABDOS', style: 'CLASSIQUE', groupType: 'classic', holdSeconds: 45, sets: [{ weight: 0, reps: 45, done: true }] },
   { name: 'Tapis Liss', muscle: 'TAPIS', style: 'CARDIO', groupType: 'cardio', cardio: { duree: "30'", vitesse: '5', inclinaison: '8' }, sets: [{ weight: 0, reps: 0, done: true, cardio: { duree: 30, vitesse: 5, inclinaison: 8, distance: 2.5 } }] },
 ];
@@ -59,6 +59,35 @@ test('athlète : « Visionner séance » → bouton PDF télécharge un vrai PDF
   await pg.getByText('Visionner séance', { exact: false }).first().click(); await pg.waitForTimeout(800);
   const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 10000 }), pg.getByRole('button', { name: /PDF/ }).first().click()]);
   const d = await readDownload(dl); isPdf(d); contenu(d);
+  assert.equal(dialog, null, 'aucune alerte d\'erreur : ' + dialog);
+  assert.deepEqual(errs, []);
+  await ctx.close();
+});
+
+test('coach : séance terminée d\'un élève → bouton PDF télécharge la fiche avec le nom de l\'élève', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 1000 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, acceptDownloads: true });
+  await route(ctx);
+  const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
+  const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  let dialog = null; pg.on('dialog', d => { dialog = d.message(); d.dismiss(); });
+  await pg.goto(srv.baseUrl + '/Muscu.html');
+  await pg.fill('input[type=email]', MAIN_COACH_EMAIL); await pg.fill('input[type=password]', MAIN_COACH_PASSWORD); await pg.keyboard.press('Enter');
+  await pg.waitForTimeout(3000);
+  const click = async (t, to = 2500) => { try { await pg.getByText(t, { exact: false }).first().click({ timeout: to }); await pg.waitForTimeout(800); return true; } catch { return false; } };
+  await click('Pdf Test'); await click('Séances');
+  await pg.getByText('‹', { exact: true }).first().click(); await pg.waitForTimeout(400);
+  await pg.locator(`[data-cal-date="${iso(10).slice(0, 10)}"]`).click(); await pg.waitForTimeout(600);
+  await pg.getByText('Voir', { exact: true }).first().click(); await pg.waitForTimeout(1000);
+  const btn = pg.getByRole('button', { name: 'Télécharger la séance en PDF' });
+  await btn.waitFor();
+  const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 10000 }), btn.click()]);
+  const d = await readDownload(dl); isPdf(d); contenu(d);
+  assert.match(d.name, /^seance-pdf-test-jambes-cardio-/, 'nom de l\'élève dans le nom du fichier');
+  assert.match(d.text, /Pdf Test/, 'nom de l\'élève sur la fiche');
+  // Squat : fourchette 8-10 → 8 reps dans la fourchette (couleur normale), 7 reps en dessous (rouge)
+  assert.match(d.text, /\(OBJ\. REPS\) Tj/, 'objectif de reps affiché');
+  assert.match(d.text, /0\.886 0\.345 0\.424 rg\s+[\d.]+ Tc\s+[\d. ]+Td\s+\(7 reps\) Tj/, '7 reps en rouge');
+  assert.doesNotMatch(d.text, /0\.886 0\.345 0\.424 rg\s+[\d.]+ Tc\s+[\d. ]+Td\s+\(8 reps\) Tj/, '8 reps pas en rouge');
   assert.equal(dialog, null, 'aucune alerte d\'erreur : ' + dialog);
   assert.deepEqual(errs, []);
   await ctx.close();
