@@ -22,6 +22,8 @@ services:
       # Render > Environment (secrets réels, volontairement absents de ce fichier versionné).
       # Le code (server.js) génère une valeur aléatoire temporaire uniquement si l'une de ces
       # deux variables n'est pas définie — ne jamais leur donner de valeur par défaut ici.
+      # ANTHROPIC_API_KEY : secret à saisir à la main dans Render > Environment (jamais ici). Active le
+      # brouillon de feedback coach généré par Claude quand un athlète valide sa séance (feedback-draft.js).
       # DB_PATH stays default → /opt/render/project/src/backend/data.json
       # ⚠️ Free tier disk is EPHEMERAL — data resets at each redeploy.
       # For persistence : add a Render Disk (1GB ~ $0.25/mo) and set DB_PATH=/data/data.json

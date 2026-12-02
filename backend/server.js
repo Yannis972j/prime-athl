@@ -28,6 +28,7 @@ import { toValidDateMs, sessionDateISO, strictSessionDate, entryDateMs, validWei
 import { regroupProgramData, migrateDropSets } from './drop-sets.js';
 import { sanitizePhrases, seedSwimPhrases } from './personal-mindset.js';
 import { shouldSendActivityNotif, activitySummary, tomorrowPlan, pickDailyMessage, postSessionSendAt, weeklyCadence, toneLimits, pickPostSessionMessage, POST_SESSION_CATCHUP_MS, eligibleForActivityNotifs, wantsEveningNudge } from './daily-activity.js';
+import { createDraftService } from './feedback-draft.js';
 import { pgEnabled, pgInit, pgLoad, pgSave, pgBackup, pgListBackups, pgGetBackup, pgRotateBackups } from './db.js';
 let Stripe; try { Stripe = (await import('stripe')).default; } catch(e) { console.warn('[stripe] package not available:', e.message); }
 
@@ -201,7 +202,7 @@ const FRONTEND_CANDIDATES = [
 const FRONTEND         = FRONTEND_CANDIDATES.find(p => fs.existsSync(p)) || FRONTEND_CANDIDATES[0];
 
 // ── DB en mémoire : Postgres = source de vérité, fichier local = cache de secours ──
-const DEFAULT_DB = { broadcasts: {}, users: {}, programs: {}, sessions: {}, invites: {}, nutritionPrograms: {}, nutritionLogs: {}, weightLogs: {}, messages: {}, messageReads: {}, progressPhotos: {}, pushSubscriptions: {}, savedPrograms: {}, premiumCodes: {}, freeFoodLogs: {}, customFoods: {}, sessionLibrary: {}, myLibrary: {}, plannedSessions: {}, pendingSessions: {}, trainingPrograms: {}, userPurchasedPrograms: {}, scheduleMoves: {}, sharedSessions: {}, scheduledPrograms: {} };
+const DEFAULT_DB = { broadcasts: {}, users: {}, programs: {}, sessions: {}, invites: {}, nutritionPrograms: {}, nutritionLogs: {}, weightLogs: {}, messages: {}, messageReads: {}, progressPhotos: {}, pushSubscriptions: {}, savedPrograms: {}, premiumCodes: {}, freeFoodLogs: {}, customFoods: {}, sessionLibrary: {}, myLibrary: {}, plannedSessions: {}, pendingSessions: {}, trainingPrograms: {}, userPurchasedPrograms: {}, scheduleMoves: {}, sharedSessions: {}, scheduledPrograms: {}, feedbackDrafts: {} };
 
 // Reconstruit un objet DATA complet à partir d'un backup, en dérivant la liste des clés
 // de DEFAULT_DB (source unique de vérité) plutôt que de les recopier à la main à chaque
@@ -2446,8 +2447,13 @@ app.post('/api/sessions', authRequired, accessActive, (req, res) => {
       athleteId: req.user.id,
       session: { id, date: session.date, name, totalVolume },
     });
-    const athleteName = [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email.split('@')[0];
-    pushToUser(u.coachId, { title: '✅ Séance terminée', body: `${athleteName} vient de terminer "${session.name}"`, url: '/Muscu.html' });
+    // Brouillon de feedback IA : la notification au coach part quand le brouillon est prêt (ou en échec),
+    // pour qu'il le trouve directement dans la fiche. Sans clé API : notification immédiate, comme avant.
+    if (feedbackDrafts.enabled()) feedbackDrafts.generate(id, { reason: 'auto' });
+    else {
+      const athleteName = [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email.split('@')[0];
+      pushToUser(u.coachId, { title: '✅ Séance terminée', body: `${athleteName} vient de terminer "${session.name}"`, url: '/Muscu.html' });
+    }
   }
   res.json({ id });
 });
@@ -2483,6 +2489,7 @@ app.delete('/api/sessions/:id', authRequired, (req, res) => {
   if (!s) return res.status(404).json({ error: 'not_found' });
   if (s.userId !== req.user.id) return res.status(403).json({ error: 'forbidden' });
   delete DATA.sessions[req.params.id];
+  feedbackDrafts.remove(req.params.id);
   persist();
   res.json({ ok: true });
 });
@@ -2492,6 +2499,7 @@ app.delete('/api/coach/sessions/:sessionId', authRequired, coachOnly, (req, res)
   const a = DATA.users[s.userId];
   if (!a || a.coachId !== req.user.id) return res.status(403).json({ error: 'forbidden' });
   delete DATA.sessions[req.params.sessionId];
+  feedbackDrafts.remove(req.params.sessionId);
   persist();
   io.to('user:' + s.userId).emit('session-deleted', { sessionId: req.params.sessionId });
   // Même raison que sur le PATCH ci-dessus : sans cet écho au coach, sessionCount reste
@@ -2561,6 +2569,62 @@ app.post('/api/share/:token/pdf-download', pdfDownloadLimiter, (req, res) => {
   res.json({ pdfDownloads: sh.pdfDownloads });
 });
 
+// ── Brouillon de feedback généré par l'API Claude (cf. feedback-draft.js) ──
+// Stocké à part (DATA.feedbackDrafts[sessionId]) et JAMAIS sur la séance : la séance est renvoyée telle
+// quelle à l'athlète (GET /api/sessions, sockets session-updated…), le brouillon ne doit pas lui parvenir.
+const feedbackDrafts = createDraftService({
+  getData: () => DATA,
+  persist,
+  timeoutMs: Number(process.env.FEEDBACK_DRAFT_TIMEOUT_MS) || undefined,
+  onChange: (sessionId) => {
+    const s = DATA.sessions[sessionId];
+    const a = s && DATA.users[s.userId];
+    if (a?.coachId) io.to('user:' + a.coachId).emit('feedback-draft', { sessionId, athleteId: s.userId, draft: feedbackDrafts.view(sessionId) });
+  },
+  onSettled: (sessionId, draft) => {
+    if (draft.reason !== 'auto') return; // relance manuelle : le coach est déjà devant la fiche
+    const s = DATA.sessions[sessionId];
+    const u = s && DATA.users[s.userId];
+    if (!u?.coachId) return;
+    const athleteName = [u.firstName, u.lastName].filter(Boolean).join(' ') || String(u.email || '').split('@')[0];
+    pushToUser(u.coachId, {
+      title: '✅ Séance terminée',
+      body: draft.status === 'ready'
+        ? `${athleteName} a terminé "${s.name}". Ton brouillon de feedback est prêt à relire.`
+        : `${athleteName} vient de terminer "${s.name}"`,
+      url: '/Muscu.html',
+    });
+  },
+});
+try { const n = feedbackDrafts.recover(); if (n) console.log(`[feedback-draft] ${n} brouillon(s) nettoyé(s) au démarrage`); } catch (e) { console.error('[feedback-draft recover]', e.message); }
+// Relances manuelles : par coach, 30 / heure (chaque génération coûte un appel au modèle).
+const draftLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  keyGenerator: (req) => 'draft:' + (req.user?.id || ipKeyGenerator(req.ip)),
+  standardHeaders: true, legacyHeaders: false,
+  message: { error: 'draft_rate_limit' },
+});
+function coachSessionOr404(req, res) {
+  const s = DATA.sessions[req.params.sessionId];
+  if (!s) { res.status(404).json({ error: 'not_found' }); return null; }
+  const a = DATA.users[s.userId];
+  if (!a || a.coachId !== req.user.id) { res.status(403).json({ error: 'forbidden' }); return null; }
+  return s;
+}
+app.get('/api/coach/sessions/:sessionId/feedback-draft', authRequired, coachOnly, (req, res) => {
+  const s = coachSessionOr404(req, res); if (!s) return;
+  const a = DATA.users[s.userId];
+  res.json({ ...feedbackDrafts.view(s.id), athleteFirstName: String(a?.firstName || '').trim() });
+});
+app.post('/api/coach/sessions/:sessionId/feedback-draft', authRequired, coachOnly, draftLimiter, (req, res) => {
+  const s = coachSessionOr404(req, res); if (!s) return;
+  if (!feedbackDrafts.enabled()) return res.status(503).json({ error: 'ai_not_configured' });
+  feedbackDrafts.generate(s.id, { reason: 'manual' }); // asynchrone : le client suit via socket + GET
+  const a = DATA.users[s.userId];
+  res.status(202).json({ ...feedbackDrafts.view(s.id), athleteFirstName: String(a?.firstName || '').trim() });
+});
+
 // ── File d'attente des feedbacks coach (un par séance) ──
 // Stockée dans user.pendingCoachFeedbacks ; user.pendingCoachFeedback (le plus récent) est gardé
 // pour les anciens clients. Migration douce : un ancien emplacement unique est lu comme une file de 1.
@@ -2605,9 +2669,10 @@ app.post('/api/coach/sessions/:sessionId/feedback', authRequired, coachOnly, (re
   if (!s) return res.status(404).json({ error: 'not_found' });
   const a = DATA.users[s.userId];
   if (!a || a.coachId !== req.user.id) return res.status(403).json({ error: 'forbidden' });
-  s.coachFeedback = typeof req.body.feedback === 'string' ? req.body.feedback.slice(0, 500) : '';
+  s.coachFeedback = typeof req.body.feedback === 'string' ? req.body.feedback.slice(0, 1000) : '';
   s.coachFeedbackAt = Date.now();
   if (s.coachFeedback) delete s.feedbackSkipped; // répondre annule « ne pas commenter »
+  if (s.coachFeedback) feedbackDrafts.remove(s.id); // le brouillon a servi (ou a été remplacé) : il disparaît
   const coachName = coachDisplayName(DATA.users[req.user.id]);
   s.coachFeedbackBy = coachName;
   // Feedback en attente sur l'athlète : affiché en pop-up dès son prochain accès à l'app, puis
