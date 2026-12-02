@@ -21,8 +21,11 @@ before(async () => {
   id = la.body.user.id; atok = la.body.token;
   await api(srv.baseUrl, 'POST', `/api/access/universes/${id}`, { token: coach, body: { all: true } });
   // Un programme assigné : l'écran « Séances » de l'athlète affiche alors son calendrier.
-  await api(srv.baseUrl, 'PUT', `/api/coach/program/${id}`, { token: coach, body: { data: { PROGRAMME: { LUNDI: { category: 'PULL', exercises: [{ name: 'Curl biceps assistée', muscle: 'BICEPS', sets: [{ weight: 20, reps: 10 }] }] } } }, fileName: 'p.xlsx' } });
   const d = new Date(Date.now() - 2 * 86400000); day = ymd(d);
+  // Jour du programme ≠ jour de la séance : sinon la carte du programme de ce jour (« Curl biceps assistée », nom
+  // non renommé dans le programme) s'affiche sous la séance et fausse le contrôle côté athlète (échec un mercredi).
+  const progDay = d.getDay() === 2 ? 'LUNDI' : 'MARDI';
+  await api(srv.baseUrl, 'PUT', `/api/coach/program/${id}`, { token: coach, body: { data: { PROGRAMME: { [progDay]: { category: 'PULL', exercises: [{ name: 'Curl biceps assistée', muscle: 'BICEPS', sets: [{ weight: 20, reps: 10 }] }] } } }, fileName: 'p.xlsx' } });
   const r = await api(srv.baseUrl, 'POST', `/api/coach/athletes/${id}/sessions`, {
     token: coach, body: { name: 'PULL · DOS / BICEPS', date: d.toISOString(), exercises: [exo('Curl biceps assistée', 'BICEPS', 20), exo('Crunch à la poulie', 'ABDOS', 35)] },
   });
