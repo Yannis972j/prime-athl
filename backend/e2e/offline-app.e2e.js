@@ -27,7 +27,7 @@ test('hors ligne : l\'appli s\'ouvre (cache du service worker) en restant connec
   await pg.evaluate(() => navigator.serviceWorker.ready);
   await pg.reload(); await pg.waitForTimeout(1500);
   const cached = await pg.evaluate(async () => { const ks = await caches.keys(); for (const k of ks) { if (await (await caches.open(k)).match('/Muscu.html')) return k; } return null; });
-  assert.match(cached || '', /prime-athl-v14/, 'Muscu.html gardé dans le cache du service worker');
+  assert.match(cached || '', /prime-athl-v15/, 'Muscu.html gardé dans le cache du service worker');
   assert.equal(await pg.evaluate(() => !!navigator.serviceWorker.controller), true, 'page contrôlée par le service worker');
 
   await ctx.setOffline(true);
@@ -76,5 +76,22 @@ test('session refusée (401) : retour à la connexion et profil mis en cache eff
   await pg.reload(); await pg.waitForTimeout(2500);
   assert.match(await pg.evaluate(() => document.body.innerText), /Se connecter/, '401 : écran de connexion');
   assert.equal(await pg.evaluate(() => localStorage.getItem('pa_me_cache')), null, 'profil effacé');
+  await ctx.close();
+});
+
+test('module PDF : une ancienne copie en cache est remplacée par la version du serveur (réseau d\'abord)', async () => {
+  const ctx = await browser.newContext({ serviceWorkers: 'allow' });
+  const pg = await ctx.newPage(); pg.setDefaultTimeout(10000);
+  await pg.goto(srv.baseUrl + '/Muscu.html'); await pg.evaluate(() => navigator.serviceWorker.ready);
+  await pg.reload(); await pg.waitForTimeout(800);
+  // simule un appareil qui a gardé une vieille version du module en cache
+  await pg.evaluate(async () => { const c = await caches.open((await caches.keys()).find(k => k.startsWith('prime-athl-'))); await c.put('/pdf-brand.js', new Response('window.PrimePDF={old:true};', { headers: { 'Content-Type': 'application/javascript' } })); });
+  const body = await pg.evaluate(async () => (await fetch('/pdf-brand.js')).text());
+  assert.match(body, /OBJ\. REPS/, 'la page reçoit le module du serveur, pas la copie figée');
+  // et la copie en cache est rafraîchie (utilisable hors ligne)
+  await pg.waitForTimeout(300);
+  await ctx.setOffline(true);
+  const off = await pg.evaluate(async () => (await fetch('/pdf-brand.js')).text());
+  assert.match(off, /OBJ\. REPS/, 'hors ligne : la dernière version reçue');
   await ctx.close();
 });

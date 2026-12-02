@@ -1,5 +1,5 @@
 // Prime Athl — Service Worker
-const CACHE = 'prime-athl-v14'; // v14 : l'appli (Muscu.html) démarre aussi sans réseau
+const CACHE = 'prime-athl-v15'; // v15 : /pdf-brand.js en réseau d'abord (purge l'ancienne copie mise en cache)
 
 // ── Keep-alive : ping le serveur toutes les 10min pour éviter le cold start Render ──
 const PING_INTERVAL = 10 * 60 * 1000;
@@ -22,6 +22,10 @@ const STATIC = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/not
 // reçue est gardée pour pouvoir OUVRIR l'appli sans réseau (salle de sport en sous-sol, métro…).
 const NEVER_CACHE_SUFFIXES = ['/Muscu.html', '/share.html'];
 const OFFLINE_APP = '/Muscu.html';
+// Modules de l'appli qui changent avec elle : réseau d'abord, copie en cache seulement pour le hors-ligne.
+// /pdf-brand.js en « cache d'abord » restait figé à la 1re version téléchargée : le bouton PDF (dans Muscu.html,
+// toujours à jour) appelait alors l'ancien module, sans nom d'élève ni fourchettes de reps.
+const NETWORK_FIRST = ['/pdf-brand.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(async c => {
@@ -47,6 +51,13 @@ self.addEventListener('fetch', e => {
       if (res.ok) { const clone = res.clone(); caches.open(CACHE).then(c => c.put(OFFLINE_APP, clone)); }
       return res;
     }).catch(() => caches.match(OFFLINE_APP).then(c => c || new Response('Hors ligne — reconnecte-toi pour accéder à Prime Athl.', { status: 503, headers: { 'Content-Type': 'text/plain;charset=utf-8' } }))));
+    return;
+  }
+  if (NETWORK_FIRST.includes(path) && e.request.method === 'GET') {
+    e.respondWith(fetch(e.request).then(res => {
+      if (res.ok) { const clone = res.clone(); caches.open(CACHE).then(c => c.put(e.request, clone)); }
+      return res;
+    }).catch(() => caches.match(e.request).then(c => c || Response.error())));
     return;
   }
   if (NEVER_CACHE_SUFFIXES.some(s => path === s)) {
