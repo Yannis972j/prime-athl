@@ -9693,9 +9693,12 @@ function AiDraftCard({state,firstName,onEdit,onSend,sending,editing=false,onShow
   if(draft.status==='none'){
     if(!draft.aiEnabled)return <div data-testid="ai-draft-off" style={{marginBottom:12,fontSize:12,color:T.textFaint,lineHeight:1.45}}>Brouillon automatique désactivé : la clé ANTHROPIC_API_KEY n'est pas configurée sur le serveur.</div>;
     return(
-      <button data-testid="ai-draft-generate" className="pa-draft-btn" onClick={regenerate} disabled={busy} style={{...draftBtn(false),width:'100%',marginBottom:14,flex:'none'}}>
-        <span aria-hidden="true">✨</span>{busy?'Lancement…':'Proposer un feedback'}
-      </button>
+      <div style={{marginBottom:16}}>
+        <button data-testid="ai-draft-generate" className="pa-draft-btn" onClick={regenerate} disabled={busy} style={{...draftBtn(false),width:'100%',flex:'none'}}>
+          <span aria-hidden="true">✨</span>{busy?'Lancement…':'Proposer un feedback'}
+        </button>
+        <div style={{marginTop:7,fontSize:12,color:T.textFaint,lineHeight:1.45,textAlign:'center'}}>Claude rédige un brouillon à partir de la séance{who?` de ${who}`:''}. Tu le relis avant tout envoi, ou tu écris le tien ci-dessous.</div>
+      </div>
     );
   }
   if(draft.status==='pending')return shell(<>

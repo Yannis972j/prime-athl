@@ -1,4 +1,4 @@
-// Brouillon de feedback IA dans la fiche séance du coach : prêt, en cours, en échec + relance, Modifier, Envoyer.
+// Brouillon de feedback IA dans la fiche séance du coach : bouton « Proposer un feedback », prêt, en cours, en échec + relance, Modifier, Envoyer.
 // L'API Anthropic est remplacée par un faux serveur local (ANTHROPIC_BASE_URL) : aucun appel réel.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ before(async () => {
         const reply = () => {
           if (mock.mode === '500') { res.writeHead(500, { 'content-type': 'application/json', 'x-should-retry': 'false' }); return res.end('{"type":"error","error":{"type":"api_error","message":"boom"}}'); }
           res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ id: 'msg_e2e', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 },
+          res.end(JSON.stringify({ id: 'msg_e2e', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 },
             content: [{ type: 'text', text: JSON.stringify({ feedback: DRAFT, a_verifier: ['Écarté haltères : 10 kg noté, vérifier si c\'est par main ou le total des deux haltères.'] }) }] }));
         };
         mock.delayMs ? setTimeout(reply, mock.delayMs) : reply();
@@ -43,13 +43,11 @@ before(async () => {
     { name: 'Rowing haltère', muscle: 'DOS', repsStr: '10-12', sets: [{ weight: 14, reps: 12, done: true }, { weight: 14, reps: 0, done: true }] },
     { name: 'Crunch à la poulie', muscle: 'ABDOS', style: 'ABDOS', repsStr: '12-15', sets: sets(30, [15, 15, 15]) },
   ] } })).body.id;
-  // le brouillon automatique doit être prêt avant d'ouvrir la fiche
-  for (let i = 0; i < 50; i++) { const d = (await api(srv.baseUrl, 'GET', `/api/coach/sessions/${sid}/feedback-draft`, { token: coach })).body; if (d.status === 'ready') break; await new Promise(r => setTimeout(r, 100)); }
   browser = await launchBrowser();
 });
 after(async () => { if (browser) await browser.close(); if (srv) await srv.stop(); if (mockSrv) mockSrv.close(); });
 
-test('fiche coach : brouillon prêt → relance (en cours, échec, relance) → Modifier → Envoyer à Vanessa', async () => {
+test('fiche coach : « Proposer un feedback » → brouillon prêt → relance (en cours, échec, relance) → Modifier → Envoyer à Vanessa', async () => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 1800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, timezoneId: 'America/Martinique' });
   const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
   const errs = []; pg.on('pageerror', e => errs.push(String(e)));
@@ -59,6 +57,15 @@ test('fiche coach : brouillon prêt → relance (en cours, échec, relance) → 
   for (const t of ['Vanessa', 'Séances']) { try { await pg.getByText(t, { exact: false }).first().click({ timeout: 2500 }); await pg.waitForTimeout(900); } catch {} }
   await pg.locator(`[data-cal-date="${key(new Date())}"]`).click(); await pg.waitForTimeout(800);
   await pg.getByTestId('day-feedback-pending').getByText('Commenter', { exact: true }).click(); await pg.waitForTimeout(1200);
+
+  // Rien n'est généré à la validation : la fiche propose le bouton, le coach choisit.
+  const gen = pg.getByTestId('ai-draft-generate');
+  await gen.waitFor();
+  assert.equal(mock.calls, 0, 'aucun appel au modèle avant le clic');
+  assert.match(await gen.innerText(), /Proposer un feedback/);
+  assert.ok((await gen.boundingBox()).height >= 44);
+  if (SHOT) await pg.getByTestId('coach-feedback-box').screenshot({ path: `${SHOT}/0-bouton-proposer.png` });
+  await gen.click();
 
   const card = pg.getByTestId('ai-draft');
   await pg.getByTestId('ai-draft-text').waitFor();
