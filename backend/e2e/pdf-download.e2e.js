@@ -12,7 +12,7 @@ const EMAIL = 'e2e-pdf@test.local', PW = 'longenough1';
 const pm = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
 const iso = d => `${pm.getFullYear()}-${String(pm.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}T12:00:00.000Z`;
 const exercises = [
-  { name: 'Squat', muscle: 'JAMBES', style: 'CLASSIQUE', groupType: 'classic', sets: [{ weight: 100, reps: 8, done: true }, { weight: 100, reps: 7, done: true }] },
+  { name: 'Squat', muscle: 'JAMBES', style: 'CLASSIQUE', groupType: 'classic', repsStr: '8-10', sets: [{ weight: 100, reps: 8, done: true }, { weight: 100, reps: 7, done: true }] },
   { name: 'Gainage', muscle: 'ABDOS', style: 'CLASSIQUE', groupType: 'classic', holdSeconds: 45, sets: [{ weight: 0, reps: 45, done: true }] },
   { name: 'Tapis Liss', muscle: 'TAPIS', style: 'CARDIO', groupType: 'cardio', cardio: { duree: "30'", vitesse: '5', inclinaison: '8' }, sets: [{ weight: 0, reps: 0, done: true, cardio: { duree: 30, vitesse: 5, inclinaison: 8, distance: 2.5 } }] },
 ];
@@ -84,6 +84,10 @@ test('coach : séance terminée d\'un élève → bouton PDF télécharge la fic
   const d = await readDownload(dl); isPdf(d); contenu(d);
   assert.match(d.name, /^seance-pdf-test-jambes-cardio-/, 'nom de l\'élève dans le nom du fichier');
   assert.match(d.text, /Pdf Test/, 'nom de l\'élève sur la fiche');
+  // Squat : fourchette 8-10 → 8 reps dans la fourchette (couleur normale), 7 reps en dessous (rouge)
+  assert.match(d.text, /\(OBJ\. REPS\) Tj/, 'objectif de reps affiché');
+  assert.match(d.text, /0\.886 0\.345 0\.424 rg\s+[\d.]+ Tc\s+[\d. ]+Td\s+\(7 reps\) Tj/, '7 reps en rouge');
+  assert.doesNotMatch(d.text, /0\.886 0\.345 0\.424 rg\s+[\d.]+ Tc\s+[\d. ]+Td\s+\(8 reps\) Tj/, '8 reps pas en rouge');
   assert.equal(dialog, null, 'aucune alerte d\'erreur : ' + dialog);
   assert.deepEqual(errs, []);
   await ctx.close();

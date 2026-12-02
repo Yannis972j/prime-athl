@@ -17,7 +17,7 @@
     bg: [7, 9, 14], card: [17, 20, 29], card2: [23, 27, 38],
     line: [74, 62, 44], bronze: [143, 118, 80], copper: [200, 133, 91], champ: [232, 211, 168],
     white: [244, 242, 238], dim: [198, 200, 210], mute: [128, 132, 148], cool: [23, 56, 69],
-    good: [44, 196, 160], blue: [90, 138, 224], violet: [160, 96, 208], amber: [214, 150, 70]
+    good: [44, 196, 160], bad: [226, 88, 108], blue: [90, 138, 224], violet: [160, 96, 208], amber: [214, 150, 70]
   };
   var W = 210, H = 297, M = 16, CW = W - M * 2, BOTTOM = 274;
 
@@ -197,8 +197,9 @@
   }
 
   /* ── carte d'exercice ──
-   * ex = { n, name, muscle, color, tag, kind: 'sets'|'tiles', sets:[{w,r,v,note,top}], tiles:[[label,value]],
-   *        rest, total, tip } */
+   * ex = { n, name, muscle, color, tag, kind: 'sets'|'tiles', sets:[{w,r,v,note,top,rc}], tiles:[[label,value]],
+   *        rest, total, tip, range }
+   * range : fourchette de reps prescrite (« 12-15 ») ; rc : 'good' (haut atteint) | 'bad' (sous le bas) | '' (dans la fourchette). */
   function exerciseCard(b, ex) {
     var doc = b.doc, pad = 6, rowH = 6.6;
     var pills = [];
@@ -207,6 +208,7 @@
     var h = 13 + (pills.length ? 9.5 : 1);                 // nom + pastilles
     if (ex.kind === 'sets') {
       h += 7;                                             // titres de colonnes
+      if (ex.range) h += 6;                               // ligne OBJ. REPS
       (ex.sets || []).forEach(function (s) { h += rowH + (s.note ? 4.6 : 0); });
       if (ex.rest || ex.total) h += 9;
       h += 3;
@@ -232,6 +234,15 @@
     if (ex.kind === 'sets') {
       var x0 = x + pad, uw = w - pad * 2;
       var cxs = [0, 1, 2, 3].map(function (i) { return x0 + uw * (i + 0.5) / 4; });
+      if (ex.range) {
+        var rl = 'OBJ. REPS', rv = clean(ex.range);
+        font(doc, 6.6, true); var rlw = textW(doc, rl) + rl.length * 0.5;
+        font(doc, 9, true); var rvw = textW(doc, rv);
+        var rx = xc - (rlw + 2.4 + rvw) / 2;
+        font(doc, 6.6, true); ink(doc, C.mute); tracked(doc, rl, rx, yy + 3.6, 0.5);
+        font(doc, 9, true); ink(doc, C.champ); doc.text(rv, rx + rlw + 2.4, yy + 3.8);
+        yy += 6;
+      }
       font(doc, 6.4, true); ink(doc, C.mute);
       ['SÉRIE', 'POIDS', 'RÉPÉTITIONS', 'VOLUME'].forEach(function (l, i) { tracked(doc, l, cxs[i], yy + 3.4, 0.6, 'center'); });
       stroke(doc, C.line); doc.setLineWidth(0.2); doc.line(x0, yy + 5.2, x0 + uw, yy + 5.2);
@@ -242,6 +253,7 @@
         var base = yy + 4.5;
         font(doc, 9, true); ink(doc, C.copper); doc.text(String(s.lbl || (i + 1)), cxs[0], base, { align: 'center' });
         font(doc, 10, false); ink(doc, C.white); doc.text(dec(s.w) + ' kg', cxs[1], base, { align: 'center' });
+        if (s.rc) { font(doc, 10, true); ink(doc, s.rc === 'good' ? C.good : C.bad); }
         doc.text(String(s.r) + ' reps', cxs[2], base, { align: 'center' });
         font(doc, 10, true); ink(doc, s.top ? C.champ : C.dim); doc.text(num(s.v) + ' kg', cxs[3], base, { align: 'center' });
         yy += rowH;
@@ -329,6 +341,29 @@
     if (s.rpe) kpis.push({ value: String(s.rpe), unit: '/ 10', label: 'Effort perçu (RPE)' });
     kpis.push({ value: String(exercises.length), unit: exercises.length > 1 ? 'exercices' : 'exercice', label: 'Au programme' });
     cover(b, { kind: 'FICHE DE SÉANCE', title: s.name || 'Séance', meta: meta, kpis: kpis.slice(0, 4) });
+    // Fourchette de reps prescrite : mêmes règles que le récap coach de l'app (Muscu.html) — vert = haut de la
+    // fourchette atteint ou dépassé, rouge = sous le bas, couleur normale = dans la fourchette.
+    var rangeOf = function (ex) {
+      var st0 = (ex.sets || [])[0] || {};
+      var r = h.repsRangeStr ? h.repsRangeStr(ex) : (ex.repsStr || st0.targetStr || (st0.target ? String(st0.target) : ''));
+      var nums = r ? String(r).match(/\d+/g) : null;
+      if (!nums || !nums.length) return null;
+      var mn = Math.min.apply(null, nums.map(Number)), mx = Math.max.apply(null, nums.map(Number));
+      return mx > 0 ? { str: String(r).trim(), min: mn, max: mx } : null;
+    };
+    var anyRange = exercises.some(function (ex) { return h.exType(ex) !== 'cardio' && !(ex.holdSeconds > 0) && rangeOf(ex); });
+    if (anyRange) {
+      var lg = [['Haut de fourchette atteint', C.good], ['Sous la fourchette', C.bad]];
+      font(doc, 7.6, false);
+      var lw = lg.reduce(function (a, l) { return a + 4 + textW(doc, l[0]); }, 0) + 8;
+      var lx = W / 2 - lw / 2, ly = b.y - 3;
+      lg.forEach(function (l, k) {
+        if (k) lx += 8;
+        fill(doc, l[1]); doc.circle(lx + 1.2, ly - 1.1, 1.2, 'F');
+        ink(doc, C.dim); doc.text(l[0], lx + 4, ly); lx += 4 + textW(doc, l[0]);
+      });
+      b.y += 4;
+    }
 
     var n = 0;
     h.groupExercisesByType(exercises).forEach(function (g) {
@@ -353,15 +388,19 @@
         } else {
           // Drop set : chaque palier est une ligne, libellée « 1 · Départ », « 1 · Drop 1 »…
           var isDrop = !!ex.dropSet && (ex.sets || []).some(function (st) { return (+st.dropStep || 0) > 0; }), ser = 0;
+          var rg = rangeOf(ex), uni = !!(h.isUnilateral && h.isUnilateral(ex));
           var sets = (ex.sets || []).map(function (st) {
             var w = +st.weight || 0, r = +st.reps || 0, k = +st.dropStep || 0;
             if (isDrop && k === 0) ser++;
-            return { w: w, r: r, v: w * r, note: st.note ? String(st.note) : '', lbl: isDrop ? ser + ' · ' + (k === 0 ? 'Départ' : 'Drop ' + k) : '' };
+            // unilatéral : le côté le plus faible fait foi (comme dans l'app)
+            var rr = uni ? Math.min(+st.repsL || 0, +st.repsR || 0) : r;
+            var rc = rg && rr ? (rr >= rg.max ? 'good' : rr < rg.min ? 'bad' : '') : '';
+            return { w: w, r: r, v: w * r, rc: rc, note: st.note ? String(st.note) : '', lbl: isDrop ? ser + ' · ' + (k === 0 ? 'Départ' : 'Drop ' + k) : '' };
           });
           var best = -1, bi = -1;
           sets.forEach(function (st, i) { if (st.v > best) { best = st.v; bi = i; } });
           if (sets.length > 1 && best > 0) sets[bi].top = true;
-          model.kind = 'sets'; model.sets = sets; model.rest = rest;
+          model.kind = 'sets'; model.sets = sets; model.rest = rest; if (rg) model.range = rg.str;
           var total = sets.reduce(function (a, st) { return a + st.v; }, 0);
           if (total > 0 && sets.length > 1) model.total = total;
         }
