@@ -27,6 +27,9 @@ Pour que ton tel y accède (LAN) : `http://192.168.1.4:3001/Muscu.html`
    - **Environment Variables** :
      - `JWT_SECRET` = (génère 32 chars random)
      - `PORT` = (laisse vide, Render le fixe)
+     - `ANTHROPIC_API_KEY` = clé API Anthropic (console.anthropic.com → API Keys). Active le brouillon de feedback
+       coach généré à chaque séance validée (et les fonctions IA nutrition / programme). Sans elle, l'app marche
+       normalement : la fiche séance affiche simplement « Brouillon automatique désactivé ».
 5. Deploy
 
 ⚠️ Render free tier dort après 15 min d'inactivité (premier réveil ~30 s) et le système de fichiers est **éphémère** : ta DB SQLite sera perdue à chaque redéploiement. Pour de la vraie prod :

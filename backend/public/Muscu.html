@@ -46,6 +46,12 @@
   @media (prefers-reduced-motion: reduce){*{animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}}
   button,a{transition:transform 0.18s cubic-bezier(.16,1,.3,1),box-shadow 0.18s ease,background 0.2s ease,opacity 0.18s ease,border-color 0.2s ease}
   /* ── Console cardio (SKIERG…) : instrument de précision, filets dorés, chiffres légers ── */
+  /* ── Brouillon de feedback IA (fiche séance coach) ── */
+  @keyframes paShimmer{0%{background-position:-200px 0}100%{background-position:calc(200px + 100%) 0}}
+  @keyframes paDraftIn{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:translateY(0)}}
+  .pa-draft{animation:paDraftIn .35s cubic-bezier(.16,1,.3,1) both}
+  .pa-skel{height:12px;border-radius:6px;background:linear-gradient(90deg,rgba(255,255,255,0.05) 0,rgba(var(--brand-rgb),0.16) 80px,rgba(255,255,255,0.05) 160px);background-size:200px 100%;background-repeat:no-repeat;background-color:rgba(255,255,255,0.05);animation:paShimmer 1.3s linear infinite}
+  .pa-draft-btn:active:not(:disabled){transform:scale(.98)}
   @keyframes cdRise{0%{opacity:0;transform:translateY(8px)}100%{opacity:1;transform:translateY(0)}}
   .cd-panel{position:relative;padding:18px 16px 16px;border-radius:22px;background:linear-gradient(180deg,rgba(255,255,255,0.05),rgba(255,255,255,0.016));border:1px solid rgba(var(--brand-rgb),0.24);box-shadow:inset 0 1px 0 rgba(255,255,255,0.07),0 18px 40px -22px rgba(0,0,0,0.9)}
   .cd-eyebrow{font-size:10px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:rgba(240,240,242,0.62)}
@@ -9625,10 +9631,144 @@ function MonthCalendar({year,month,onPrevMonth,onNextMonth,selected,onSelectDay,
   );
 }
 const uploadFile=fd=>apiCall('/api/upload',{method:'POST',body:fd});
+// Brouillon de feedback rédigé par l'API Claude dès que l'athlète valide sa séance (serveur :
+// feedback-draft.js). Le coach le relit : « Modifier » le recopie dans la zone de saisie, « Envoyer à X »
+// l'envoie tel quel. Rien ne part vers l'athlète sans l'un de ces deux gestes.
+const DRAFT_POLL_MS=2000,DRAFT_POLL_MAX=75; // ~2 min 30 de suivi maximum pendant la génération
+function useFeedbackDraft(sessionId,active){
+  const[draft,setDraft]=React.useState(null); // null = chargement initial
+  const[loadError,setLoadError]=React.useState(false);
+  const[busy,setBusy]=React.useState(false);
+  const polls=React.useRef(0);
+  const load=React.useCallback(async()=>{
+    try{const d=await apiCall(`/api/coach/sessions/${sessionId}/feedback-draft`);setDraft(d);setLoadError(false);return d;}
+    catch(e){setLoadError(true);return null;}
+  },[sessionId]);
+  React.useEffect(()=>{if(!active)return;polls.current=0;setDraft(null);load();},[sessionId,active,load]);
+  // Génération en cours : on suit l'avancement jusqu'au résultat (prêt ou erreur).
+  React.useEffect(()=>{
+    if(!active||!draft||draft.status!=='pending')return;
+    if(polls.current>=DRAFT_POLL_MAX)return;
+    const t=setTimeout(()=>{polls.current++;load();},DRAFT_POLL_MS);
+    return()=>clearTimeout(t);
+  },[active,draft,load]);
+  const regenerate=async()=>{
+    if(busy)return;setBusy(true);
+    try{const d=await apiCall(`/api/coach/sessions/${sessionId}/feedback-draft`,{method:'POST',body:{}});polls.current=0;setDraft(d);}
+    catch(e){
+      const code=e&&e.message||'';
+      setDraft(d=>({...(d||{}),status:'error',error:code,errorMessage:
+        code==='ai_not_configured'?"Génération automatique désactivée : la clé ANTHROPIC_API_KEY n'est pas configurée sur le serveur."
+        :code==='draft_rate_limit'?'Trop de relances en une heure. Réessaie un peu plus tard.'
+        :'Impossible de joindre le serveur. Vérifie ta connexion puis réessaie.'}));
+    }
+    setBusy(false);
+  };
+  return{draft,loadError,busy,reload:load,regenerate};
+}
+const draftBtn=(primary,enabled=true)=>({flex:primary?'1.4 1 170px':'1 1 120px',minHeight:48,padding:'0 14px',borderRadius:14,fontSize:14.5,fontWeight:800,fontFamily:'inherit',cursor:enabled?'pointer':'default',
+  border:primary?'none':'1px solid rgba(var(--brand-rgb),0.45)',
+  background:primary?(enabled?'linear-gradient(135deg,var(--brand-bright),var(--brand))':'rgba(255,255,255,0.06)'):'rgba(var(--brand-rgb),0.08)',
+  color:primary?(enabled?'#15110a':T.textFaint):T.brandBright,boxShadow:primary&&enabled?'0 6px 18px rgba(var(--brand-rgb),0.25)':'none',
+  display:'flex',alignItems:'center',justifyContent:'center',gap:8,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'});
+function AiDraftCard({state,firstName,onEdit,onSend,sending,editing=false,onShowDraft}){
+  const{draft,loadError,busy,reload,regenerate}=state;
+  const who=firstName||(draft&&draft.athleteFirstName)||'';
+  const linkBtn={whiteSpace:'nowrap',flexShrink:0,background:'none',border:'none',padding:'8px 4px',color:T.textDim,fontSize:12.5,fontWeight:700,cursor:'pointer',fontFamily:'inherit',textDecoration:'underline',textUnderlineOffset:3};
+  const shell=(children,tone='brand')=>(
+    <div data-testid="ai-draft" className="pa-draft" style={{marginBottom:16,padding:'14px 14px 12px',borderRadius:16,
+      background:tone==='error'?'rgba(184,80,112,0.08)':'linear-gradient(180deg,rgba(var(--brand-rgb),0.10),rgba(var(--brand-rgb),0.03))',
+      border:tone==='error'?'1px solid rgba(184,80,112,0.35)':'1px solid rgba(var(--brand-rgb),0.32)'}}>{children}</div>
+  );
+  const header=(badge)=>(
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:10}}>
+      <div style={{display:'flex',alignItems:'center',gap:8,fontSize:14,fontWeight:800,color:T.brandBright}}><span aria-hidden="true" style={{fontSize:15}}>✨</span>Feedback proposé</div>
+      {badge}
+    </div>
+  );
+  if(loadError&&!draft)return(
+    <div style={{marginBottom:12,fontSize:12.5,color:T.textDim}}>Brouillon indisponible (connexion). <button onClick={reload} style={linkBtn}>Réessayer</button></div>
+  );
+  if(!draft)return shell(<>{header(null)}<div className="pa-skel" style={{width:'70%'}}/></>);
+  if(draft.status==='none'){
+    if(!draft.aiEnabled)return <div data-testid="ai-draft-off" style={{marginBottom:12,fontSize:12,color:T.textFaint,lineHeight:1.45}}>Brouillon automatique désactivé : la clé ANTHROPIC_API_KEY n'est pas configurée sur le serveur.</div>;
+    return(
+      <button data-testid="ai-draft-generate" className="pa-draft-btn" onClick={regenerate} disabled={busy} style={{...draftBtn(false),width:'100%',marginBottom:14,flex:'none'}}>
+        <span aria-hidden="true">✨</span>{busy?'Lancement…':'Proposer un feedback'}
+      </button>
+    );
+  }
+  if(draft.status==='pending')return shell(<>
+    {header(<span style={{fontSize:11,fontWeight:700,color:T.textDim}}>Rédaction…</span>)}
+    <div aria-live="polite" style={{fontSize:13,color:T.textDim,marginBottom:12,lineHeight:1.45}}>Claude rédige le feedback{who?` de ${who}`:''} à partir de la séance. Ça prend en général 10 à 30 secondes.</div>
+    <div style={{display:'flex',flexDirection:'column',gap:9}}>
+      <div className="pa-skel" style={{width:'45%'}}/><div className="pa-skel" style={{width:'92%'}}/><div className="pa-skel" style={{width:'80%'}}/><div className="pa-skel" style={{width:'60%'}}/>
+    </div>
+  </>);
+  if(draft.status==='error'){
+    const quiet=draft.error==='not_configured'||draft.error==='nothing_to_comment';
+    if(quiet)return <div data-testid="ai-draft-quiet" style={{marginBottom:12,fontSize:12,color:T.textFaint,lineHeight:1.45}}>{draft.errorMessage}</div>;
+    return shell(<>
+      {header(<span style={{fontSize:11,fontWeight:800,padding:'3px 9px',borderRadius:999,background:'rgba(184,80,112,0.16)',color:'#FFB0B0',border:'1px solid rgba(184,80,112,0.4)'}}>Échec</span>)}
+      <div role="alert" style={{fontSize:13.5,color:T.text,lineHeight:1.5,marginBottom:12}}>{draft.errorMessage||'La génération a échoué.'} Tu peux relancer, ou écrire ton feedback toi-même ci-dessous.</div>
+      <button data-testid="ai-draft-retry" className="pa-draft-btn" onClick={regenerate} disabled={busy} style={{...draftBtn(false),width:'100%',flex:'none'}}>↻ {busy?'Relance…':'Relancer la génération'}</button>
+    </>,'error');
+  }
+  // Prêt, mais déjà recopié dans la zone de saisie : une seule version à l'écran (et un seul bouton d'envoi),
+  // pour qu'on ne puisse pas envoyer par erreur le brouillon d'origine à la place du texte modifié.
+  if(editing)return(
+    <div data-testid="ai-draft-editing" className="pa-draft" style={{display:'flex',alignItems:'center',gap:10,marginBottom:14,padding:'10px 12px',borderRadius:12,background:'rgba(var(--brand-rgb),0.07)',border:'1px solid rgba(var(--brand-rgb),0.28)'}}>
+      <span aria-hidden="true">✨</span>
+      <span style={{flex:1,fontSize:13,color:T.textDim,lineHeight:1.4}}>Brouillon recopié ci-dessous : modifie-le puis envoie.</span>
+      <button onClick={onShowDraft} style={{...linkBtn,color:T.brandBright}}>Revoir</button>
+    </div>
+  );
+  // Prêt
+  return shell(<>
+    {header(<span style={{fontSize:11,fontWeight:800,padding:'3px 10px',borderRadius:999,background:'rgba(var(--brand-rgb),0.14)',color:T.brandBright,border:'1px solid rgba(var(--brand-rgb),0.4)',letterSpacing:0.3}}>Brouillon</span>)}
+    {draft.stale&&(
+      <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:10,padding:'9px 11px',borderRadius:12,background:'rgba(200,144,64,0.10)',border:'1px solid rgba(200,144,64,0.35)',fontSize:12.5,color:'#E8C98A',lineHeight:1.4}}>
+        <span style={{flex:1}}>{who||"L'athlète"} a modifié sa séance depuis ce brouillon.</span>
+        <button onClick={regenerate} disabled={busy} style={{...linkBtn,color:'#E8C98A',padding:'4px 2px',flexShrink:0}}>Régénérer</button>
+      </div>
+    )}
+    <div data-testid="ai-draft-text" style={{fontSize:15,lineHeight:1.65,color:T.text,background:'rgba(10,14,24,0.45)',borderLeft:'3px solid var(--brand)',borderRadius:'0 12px 12px 0',padding:'13px 15px',whiteSpace:'pre-wrap',wordBreak:'break-word'}}>{draft.text}</div>
+    {draft.checks&&draft.checks.length>0&&(
+      <div data-testid="ai-draft-checks" style={{marginTop:12,padding:'10px 12px',borderRadius:12,background:'rgba(200,144,64,0.08)',border:'1px solid rgba(200,144,64,0.3)'}}>
+        <div style={{fontSize:11,fontWeight:800,color:T.warn,letterSpacing:0.5,textTransform:'uppercase',marginBottom:6}}>À vérifier</div>
+        {draft.checks.map((c,i)=>(
+          <div key={i} style={{display:'flex',gap:8,fontSize:13,color:'#E8C98A',lineHeight:1.45,padding:'3px 0'}}><span aria-hidden="true">⚠️</span><span>{c}</span></div>
+        ))}
+      </div>
+    )}
+    <div style={{display:'flex',flexWrap:'wrap',gap:10,marginTop:14}}>
+      <button data-testid="ai-draft-edit" className="pa-draft-btn" onClick={()=>onEdit(draft.text)} disabled={sending} style={draftBtn(false)}>✎ Modifier</button>
+      <button data-testid="ai-draft-send" className="pa-draft-btn" onClick={()=>onSend(draft.text)} disabled={sending} style={draftBtn(true,!sending)}>{sending?'Envoi…':`Envoyer à ${who||"l'athlète"}`}</button>
+    </div>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:6,gap:8}}>
+      <span style={{fontSize:11,color:T.textFaint}}>Rédigé par Claude · relis avant d'envoyer</span>
+      <button data-testid="ai-draft-regenerate" onClick={regenerate} disabled={busy} style={linkBtn}>{busy?'…':'↻ Régénérer'}</button>
+    </div>
+  </>);
+}
 // Feedback du coach sur une séance : zone de saisie confortable (texte 15 px, interligne aéré, compteur),
 // rappel de ce qui a déjà été envoyé et de quand. Utilisée dans les deux fiches séance côté coach.
-function CoachFeedbackBox({s,fb}){
+function CoachFeedbackBox({s,fb,athleteFirstName=''}){
   const{feedbackText,setFeedbackText,saving,saved,feedbackError,submitFeedback}=fb;
+  // Brouillon IA : seulement tant qu'aucun feedback n'est parti, et pas sur une séance saisie par le coach.
+  const showDraft=!s.coachFeedback&&!s.createdByCoach;
+  const draftState=useFeedbackDraft(s.id,showDraft);
+  const taRef=React.useRef(null);
+  const[draftEditing,setDraftEditing]=React.useState(false);
+  React.useEffect(()=>{setDraftEditing(false);},[s.id]);
+  // Zone de saisie à la hauteur du texte (un brouillon de 7 lignes doit se lire sans défiler dans la zone).
+  React.useLayoutEffect(()=>{const el=taRef.current;if(!el)return;el.style.height='auto';el.style.height=Math.max(140,el.scrollHeight+2)+'px';},[feedbackText]);
+  const editDraft=text=>{
+    const cur=feedbackText.trim();
+    if(cur&&cur!==text.trim()&&!confirm('Remplacer le texte déjà saisi par le brouillon ?'))return;
+    setFeedbackText(text);setDraftEditing(true);
+    setTimeout(()=>{const el=taRef.current;if(!el)return;try{el.scrollIntoView({behavior:'smooth',block:'center'});}catch{}el.focus({preventScroll:true});try{el.setSelectionRange(el.value.length,el.value.length);}catch{}},60);
+  };
   // « Ne pas commenter » : la séance sort de la liste « À commenter » (réversible avec « Reprendre »).
   const[skipped,setSkipped]=React.useState(!!s.feedbackSkipped);
   const[skipBusy,setSkipBusy]=React.useState(false);
@@ -9641,7 +9781,7 @@ function CoachFeedbackBox({s,fb}){
   const sentAt=s.coachFeedbackAt&&validDate(s.coachFeedbackAt)?new Date(s.coachFeedbackAt).toLocaleDateString('fr-FR',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'';
   const dirty=feedbackText.trim()!==(s.coachFeedback||'').trim();
   const can=!!feedbackText.trim()&&dirty&&!saving;
-  const left=500-feedbackText.length;
+  const left=1000-feedbackText.length;
   return(
     <div data-testid="coach-feedback-box" style={{marginTop:6,padding:'16px 16px 18px',borderRadius:16,background:'linear-gradient(180deg,rgba(90,138,224,0.09),rgba(90,138,224,0.03))',border:'1px solid rgba(90,138,224,0.28)'}}>
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:s.coachFeedback?12:8}}>
@@ -9654,11 +9794,12 @@ function CoachFeedbackBox({s,fb}){
           {sentAt&&<div style={{fontSize:11.5,color:T.textFaint,marginTop:6}}>Envoyé le {sentAt}</div>}
         </div>
       )}
+      {showDraft&&<AiDraftCard state={draftState} firstName={athleteFirstName} onEdit={editDraft} onSend={text=>submitFeedback(text)} sending={saving} editing={draftEditing} onShowDraft={()=>setDraftEditing(false)}/>}
       <label style={{display:'block',fontSize:12,fontWeight:700,color:T.textDim,marginBottom:7}}>{s.coachFeedback?'Modifier le message':'Écrire un feedback'}</label>
-      <textarea value={feedbackText} onChange={e=>setFeedbackText(e.target.value)} placeholder="Ex : Excellent travail ! Essaie +2,5 kg la prochaine fois sur le développé couché…" maxLength={500}
+      <textarea ref={taRef} value={feedbackText} onChange={e=>setFeedbackText(e.target.value)} placeholder="Ex : Excellent travail ! Essaie +2,5 kg la prochaine fois sur le développé couché…" maxLength={1000}
         style={{width:'100%',minHeight:140,padding:'14px 16px',borderRadius:14,border:'1px solid rgba(90,138,224,0.35)',background:'rgba(10,14,24,0.55)',color:T.text,fontSize:15,resize:'vertical',outline:'none',boxSizing:'border-box',fontFamily:'inherit',lineHeight:1.65}}/>
-      <div style={{display:'flex',justifyContent:'flex-end',marginTop:5,fontSize:11.5,color:left<=40?T.warn:T.textFaint,fontVariantNumeric:'tabular-nums'}}>{feedbackText.length} / 500</div>
-      <button onClick={submitFeedback} disabled={!can} style={{marginTop:8,width:'100%',height:50,borderRadius:14,border:'none',background:saved?'rgba(44,196,160,0.2)':can?'linear-gradient(135deg,#5A8AE0,#2CC4A0)':'rgba(255,255,255,0.06)',color:saved?T.good:can?'#06101a':T.textFaint,fontSize:15,fontWeight:800,cursor:can?'pointer':'default',fontFamily:'inherit'}}>
+      <div style={{display:'flex',justifyContent:'flex-end',marginTop:5,fontSize:11.5,color:left<=40?T.warn:T.textFaint,fontVariantNumeric:'tabular-nums'}}>{feedbackText.length} / 1000</div>
+      <button onClick={()=>submitFeedback()} disabled={!can} style={{marginTop:8,width:'100%',height:50,borderRadius:14,border:'none',background:saved?'rgba(44,196,160,0.2)':can?'linear-gradient(135deg,#5A8AE0,#2CC4A0)':'rgba(255,255,255,0.06)',color:saved?T.good:can?'#06101a':T.textFaint,fontSize:15,fontWeight:800,cursor:can?'pointer':'default',fontFamily:'inherit'}}>
         {saved?'✓ Feedback envoyé':saving?'Envoi…':s.coachFeedback?'Mettre à jour le feedback':'Envoyer le feedback'}
       </button>
       {feedbackError&&<div role="alert" style={{marginTop:8,padding:'10px 12px',borderRadius:10,background:'rgba(184,80,112,0.12)',border:'1px solid rgba(184,80,112,0.4)',color:'#FFB0B0',fontSize:13,fontWeight:600,lineHeight:1.45}}>✗ {feedbackError}</div>}
@@ -9682,11 +9823,14 @@ function useSessionFeedback(sessionId,initial,onSaved){
   // Erreur d'envoi : AVANT, l'échec était avalé en silence → le coach croyait avoir envoyé un feedback
   // que l'athlète ne recevrait jamais. On l'affiche maintenant, et on ne ferme pas le champ.
   const[feedbackError,setFeedbackError]=React.useState('');
-  const submitFeedback=async()=>{
-    if(!feedbackText.trim())return;
+  // textOverride : envoi direct du brouillon IA (« Envoyer à X ») sans passer par la zone de saisie.
+  const submitFeedback=async(textOverride)=>{
+    const text=(typeof textOverride==='string'?textOverride:feedbackText).trim();
+    if(!text||saving)return;
+    if(typeof textOverride==='string')setFeedbackText(text);
     setSaving(true);setFeedbackError('');
     try{
-      await apiCall(`/api/coach/sessions/${sessionId}/feedback`,{method:'POST',body:{feedback:feedbackText.trim()}});
+      await apiCall(`/api/coach/sessions/${sessionId}/feedback`,{method:'POST',body:{feedback:text}});
       setSaved(true);setTimeout(()=>setSaved(false),2000);
       if(onSaved)onSaved();
     }catch(e){
