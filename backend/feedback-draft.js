@@ -1,4 +1,4 @@
-// Brouillon de feedback coach généré par l'API Claude quand un athlète valide sa séance.
+// Brouillon de feedback coach généré par l'API Claude, à la demande du coach (bouton « Proposer un feedback »).
 //
 // Découpage :
 //   1. analyzeSession()   : règles de charge du coach appliquées en CODE (déterministe, testé) ;
