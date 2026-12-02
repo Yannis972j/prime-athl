@@ -9755,8 +9755,9 @@ function AiDraftCard({state,firstName,onEdit,onSend,sending,editing=false,onShow
 // rappel de ce qui a déjà été envoyé et de quand. Utilisée dans les deux fiches séance côté coach.
 function CoachFeedbackBox({s,fb,athleteFirstName=''}){
   const{feedbackText,setFeedbackText,saving,saved,feedbackError,submitFeedback}=fb;
-  // Brouillon IA : seulement tant qu'aucun feedback n'est parti, et pas sur une séance saisie par le coach.
-  const showDraft=!s.coachFeedback&&!s.createdByCoach;
+  // Brouillon IA : tant qu'aucun feedback n'est parti. Séances saisies par le coach comprises (Séance Live :
+  // brouillon automatique ; séance ajoutée à la main : bouton « Proposer un feedback »).
+  const showDraft=!s.coachFeedback;
   const draftState=useFeedbackDraft(s.id,showDraft);
   const taRef=React.useRef(null);
   const[draftEditing,setDraftEditing]=React.useState(false);

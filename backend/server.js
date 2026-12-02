@@ -2582,11 +2582,16 @@ const feedbackDrafts = createDraftService({
     if (a?.coachId) io.to('user:' + a.coachId).emit('feedback-draft', { sessionId, athleteId: s.userId, draft: feedbackDrafts.view(sessionId) });
   },
   onSettled: (sessionId, draft) => {
-    if (draft.reason !== 'auto') return; // relance manuelle : le coach est déjà devant la fiche
+    if (draft.reason !== 'auto' && draft.reason !== 'live') return; // relance manuelle : le coach est déjà devant la fiche
     const s = DATA.sessions[sessionId];
     const u = s && DATA.users[s.userId];
     if (!u?.coachId) return;
     const athleteName = [u.firstName, u.lastName].filter(Boolean).join(' ') || String(u.email || '').split('@')[0];
+    // Séance Live : « Séance Live terminée » est déjà parti ; on ne prévient que si le brouillon est prêt.
+    if (draft.reason === 'live') {
+      if (draft.status === 'ready') pushToUser(u.coachId, { title: '✨ Brouillon de feedback prêt', body: `Séance Live "${s.name}" de ${athleteName} : ton brouillon de feedback est prêt à relire.`, url: '/Muscu.html' });
+      return;
+    }
     pushToUser(u.coachId, {
       title: '✅ Séance terminée',
       body: draft.status === 'ready'
@@ -2920,6 +2925,8 @@ app.post('/api/coach/athletes/:id/sessions', authRequired, coachOnly, (req, res)
   // Notification coach : pour les séances live, prévenir le coach que l'athlète a terminé
   if (isLive) {
     pushToUser(req.user.id, { title: '🔴 Séance Live terminée !', body: `${athleteName} a terminé sa séance "${session.name}"`, url: '/Muscu.html' });
+    // Séance Live : le coach a saisi la séance lui-même, mais l'athlète attend quand même son feedback écrit.
+    if (feedbackDrafts.enabled()) feedbackDrafts.generate(id, { reason: 'live' });
   }
   res.json({ ok: true, id });
 });
