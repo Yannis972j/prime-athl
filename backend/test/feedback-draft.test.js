@@ -95,6 +95,19 @@ describe('règles de charge (exemples réels du coach)', () => {
     assert.match(dbl.checks[0], /deux côtés/);
   });
 
+  test('données aberrantes (séance de test de Yannis) : aucune consigne de charge, signalé au coach', () => {
+    const ball = analyzeExercise(ex('Lancer medecine-ball', '5-6', [[10, 12], [10, 4], [200, 4]]));
+    assert.equal(ball.decision, 'unclear');
+    assert.equal(ball.nextWeight, undefined);
+    assert.match(ball.checks.join(' '), /10 \/ 10 \/ 200 kg/);
+    const tirage = analyzeExercise({ name: 'Tirage sur banc poulie milieu unilateral', repsStr: '10-12', sets: [
+      { weight: 165, reps: 0, repsL: 0, repsR: 0, done: true }, { weight: 165, reps: 19, repsL: 15, repsR: 4, done: true }, { weight: 165, reps: 19, repsL: 15, repsR: 4, done: true }] });
+    assert.match(tirage.checks.join(' '), /1 série à 0 rep/);
+    assert.match(tirage.checks.join(' '), /écart gauche\/droite \(G15 D4, G15 D4\)/);
+    const skierg = analyzeExercise({ name: 'SKIERG SPRINTS', style: 'CARDIO', sets: [{ distance: 100000, done: true }] });
+    assert.equal(skierg.decision, 'ignore', '100 000 m en cardio : ignoré, sans effet sur le feedback');
+  });
+
   test('fourchette absente de la séance : reprise du programme de l\'athlète', () => {
     const program = { 'PROGRAMME': { 'LUNDI': { exercises: [{ name: 'Squat (barre)', repsStr: '8-10' }] } } };
     const a = analyzeSession({ exercises: [ex('Squat', '', [[50, 10], [50, 10]])] }, { programData: program });
@@ -297,6 +310,25 @@ describe('brouillon IA : cycle de vie complet', () => {
     await waitDraft(srv.baseUrl, coach, sid);
     mock.delayMs = 0;
     assert.equal(mock.calls.length, 1);
+  });
+
+  test('Séance Live (saisie par le coach) → brouillon généré aussi', async () => {
+    mock.mode = 'ok';
+    const ath = (await api(srv.baseUrl, 'GET', '/api/coach/athletes', { token: coach })).body.athletes.find(a => a.email === 'vanessa@test.local' || a.firstName === 'Vanessa');
+    const r = await api(srv.baseUrl, 'POST', `/api/coach/athletes/${ath.id}/sessions`, { token: coach, body: { ...legs(), duration: 45 } });
+    assert.equal(r.status, 200);
+    const d = await waitDraft(srv.baseUrl, coach, r.body.id);
+    assert.equal(d.status, 'ready');
+  });
+
+  test('séance ajoutée à la main par le coach (pas Live) → pas de génération automatique, mais possible à la demande', async () => {
+    mock.mode = 'ok';
+    const ath = (await api(srv.baseUrl, 'GET', '/api/coach/athletes', { token: coach })).body.athletes.find(a => a.firstName === 'Vanessa');
+    const r = await api(srv.baseUrl, 'POST', `/api/coach/athletes/${ath.id}/sessions`, { token: coach, body: { ...legs(), duration: 0 } });
+    await sleep(300);
+    assert.equal((await api(srv.baseUrl, 'GET', `/api/coach/sessions/${r.body.id}/feedback-draft`, { token: coach })).body.status, 'none');
+    assert.equal((await api(srv.baseUrl, 'POST', `/api/coach/sessions/${r.body.id}/feedback-draft`, { token: coach })).status, 202);
+    assert.equal((await waitDraft(srv.baseUrl, coach, r.body.id)).status, 'ready');
   });
 
   test('séance supprimée → brouillon supprimé', async () => {

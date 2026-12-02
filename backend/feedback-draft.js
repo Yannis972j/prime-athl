@@ -112,6 +112,18 @@ export function analyzeExercise(ex, { repsMap = {}, deload = false } = {}) {
   if (tooHigh.length && !out.unilateral) {
     out.checks.push(`${name} : ${tooHigh.join('/')} reps pour une fourchette ${range.min}-${range.max} — saisie des deux côtés cumulés ?`);
   }
+  // Écart G/D important en unilatéral (ex. G15 D4) : probable erreur de saisie.
+  if (out.unilateral) {
+    const gaps = work.filter(s => (+s.repsL > 0 || +s.repsR > 0) && Math.abs((+s.repsL || 0) - (+s.repsR || 0)) >= 5);
+    if (gaps.length) out.checks.push(`${name} : gros écart gauche/droite (${gaps.map(s => `G${+s.repsL || 0} D${+s.repsR || 0}`).join(', ')}) — erreur de saisie ?`);
+  }
+  // Charge aberrante : une série au moins 2 fois plus lourde que la plus légère (ex. 10 / 10 / 200 kg).
+  // Impossible de savoir quelle valeur est la bonne → aucune consigne de charge, le coach tranche.
+  const positive = weights.filter(w => w > 0);
+  if (positive.length > 1 && Math.max(...positive) >= 2 * Math.min(...positive)) {
+    out.checks.push(`${name} : charges très différentes d'une série à l'autre (${work.map(s => fmtKg(+s.weight || 0)).join(' / ')} kg) — erreur de saisie ? Aucune consigne de charge proposée.`);
+    return { ...out, decision: 'unclear' };
+  }
   if (deload) return { ...out, decision: 'deload' };
 
   const farBelow = judged.filter(r => r <= range.min - 2).length;
@@ -163,6 +175,7 @@ Les décisions de charge sont DÉJÀ prises par l'application selon les règles 
 - "down" : au moins 2 séries nettement sous le minimum → baisser à nextWeightLabel.
 - "deload" : semaine de décharge, aucune progression de charge à demander.
 - "no_range" / "not_done" / "ignore" : ne rien inventer ; ne pas en parler, sauf remarque évidente.
+- "unclear" : données probablement mal saisies. Ne donner AUCUNE charge pour cet exercice ; au plus une consigne de reps, ou l'omettre.
 - weightChanged = true : l'élève a changé de poids entre les séries. Le recadrer : une seule charge (refWeight) pour toutes les séries la prochaine fois (« commence à 240, 3 séries entre 10 et 12 »). S'il a monté sans être en haut de la fourchette : « ça ne sert à rien d'augmenter la charge si tu n'es pas en haut de la fourchette ».
 - dumbbell = true : on compte ce que l'élève tient dans CHAQUE main. Si le poids noté ressemble au total des deux haltères, donner la consigne par main.
 - Une note de l'élève sur une mauvaise amplitude ou technique : exiger la charge propre et l'amplitude (« 200 kg belle amplitude, vise 12 reps »).
