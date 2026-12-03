@@ -6,6 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, api, MAIN_COACH_EMAIL, MAIN_COACH_PASSWORD } from './helpers/server.js';
+import fs from 'node:fs';
 
 let srv, token;
 before(async () => {
@@ -234,4 +235,21 @@ test('idempotence : deux POST /api/sessions avec le même clientId ne créent qu
   const a = await api(srv.baseUrl, 'POST', '/api/sessions', { token, body: nb });
   const b = await api(srv.baseUrl, 'POST', '/api/sessions', { token, body: nb });
   assert.notEqual(a.body.id, b.body.id);
+});
+
+// Choix de Yannis (2026-12-03) : « Appliquer » sur la montée de charge n'envoie PLUS de notification
+// push à l'élève. Il est prévenu une seule fois, par la notification du feedback, dont le pop-up
+// affiche le récap des charges (couvert par le test « overload + feedback » ci-dessus).
+test('la montée de charge (/overload) n\'envoie aucune notification push, le feedback oui', () => {
+  const src = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  const route = (start) => {
+    const i = src.indexOf(start);
+    assert.ok(i > 0, 'route trouvée : ' + start);
+    return src.slice(i, src.indexOf('\n});\n', i));
+  };
+  const overload = route("app.post('/api/coach/athletes/:athleteId/overload'");
+  assert.ok(!/pushToUser|sendPush/.test(overload), 'aucun push dans /overload');
+  assert.match(overload, /emit\('program-updated'/, 'la mise à jour en direct du programme reste');
+  const feedback = route("app.post('/api/coach/sessions/:sessionId/feedback'");
+  assert.match(feedback, /pushToUser\(s\.userId/, 'le feedback garde sa notification');
 });

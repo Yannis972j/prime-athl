@@ -2822,24 +2822,11 @@ app.post('/api/coach/athletes/:athleteId/overload', authRequired, coachOnly, (re
     DATA.sessions[sessionId].overloadApplied = true;
     DATA.sessions[sessionId].overloadUpdates = recapFinal;
   }
-  const coachName = coachDisplayName(DATA.users[req.user.id]);
   persist();
   io.to('user:' + req.params.athleteId).emit('program-updated', { data: data || {}, assignedAt: prog ? prog.assignedAt : null, targets: a.exerciseTargets });
-  const names = updates.map(u => u.name).filter(Boolean).slice(0, 3).join(', ');
-  const allAssisted = updates.length > 0 && updates.every(u => u.assisted);
-  const someAssisted = updates.some(u => u.assisted);
-  if (!updates.length && distUpdates.length) {
-    const d = distUpdates[0];
-    pushToUser(req.params.athleteId, { title: isCorrection ? '✏️ Objectif corrigé' : '⬆ Objectif augmenté', body: `${coachName} ${isCorrection ? 'a corrigé' : 'a fixé'} ton objectif : ${String(d.name || '').slice(0, 60)} ${Math.round(+d.distance)} m par série. Prêt pour ta prochaine séance !`, url: '/Muscu.html' });
-    return res.json({ ok: true, applied: applied.size, targets: targetsWritten, data: data || {} });
-  }
-  const pushTitle = isCorrection ? '✏️ Charge corrigée' : allAssisted ? '⬇ Assistance réduite' : someAssisted ? '⬆⬇ Charges ajustées' : '⬆ Charge augmentée';
-  const pushBody = isCorrection
-    ? `${coachName} a corrigé la charge${names ? ' : ' + names : ''}. Prêt pour ta prochaine séance !`
-    : allAssisted
-    ? `${coachName} a réduit l'assistance${names ? ' : ' + names : ''}. Prêt pour ta prochaine séance !`
-    : `${coachName} a ajusté la charge${names ? ' : ' + names : ''}. Prêt pour ta prochaine séance !`;
-  pushToUser(req.params.athleteId, { title: pushTitle, body: pushBody, url: '/Muscu.html' });
+  // Pas de notification push ici (choix de Yannis, 2026-12-03) : l'élève apprend la montée de charge
+  // par la notification du FEEDBACK, dont le pop-up affiche le récap « Charges mises à jour ».
+  // Deux notifications pour une même séance, c'était trop.
   res.json({ ok: true, applied: applied.size, targets: targetsWritten, data: data || {} });
 });
 
