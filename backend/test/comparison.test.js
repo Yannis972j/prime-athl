@@ -102,11 +102,34 @@ test('référence : saute une séance vide et prend la dernière avec du vrai tr
   assert.equal(comp.exercises[0].prevMaxW, 100);
 });
 
-test('noms d\'exercices tous différents : aucun exercice « comparé » → pas de faux « même niveau »', () => {
+test('noms d\'exercices tous différents : pas la même séance → pas de référence (ni faux « même niveau », ni volume comparé)', () => {
   const { comp, volumeVsPrev } = compare([ex('Squat', [S(110, 8)])], [ex('Squat barre', [S(120, 7)])]);
-  assert.equal(comp.totalExercises, 0, 'le message ne doit pas se déclencher sur 0 exercice comparé');
-  assert.equal(comp.newCount, 1);
-  assert.ok(volumeVsPrev.previous > 0);
+  assert.equal(comp, null);
+  assert.equal(volumeVsPrev, null);
+});
+
+// Cas Michel : un mercredi PEC/DOS importé sans titre héritait du titre du mardi (« JAMBES »).
+// Sa séance se comparait alors à la dernière séance jambes, sans aucun exercice commun.
+test('même nom mais autre contenu : jamais comparée à une séance sans exercice commun', () => {
+  const legs = sess('l', '2026-12-01T10:00:00Z', [ex('Squat', [S(140, 8)]), ex('Leg press', [S(250, 10)])], { name: 'JAMBES' });
+  const lastPecs = sess('w', '2026-11-25T10:00:00Z', [ex('Développé couché', [S(110, 8)]), ex('Traction', [S(0, 8)]), ex('Dips', [S(0, 8)])], { name: 'JAMBES' });
+  const target = sess('c', '2026-12-02T10:00:00Z', [ex('Développé couché', [S(117.5, 8)]), ex('Traction', [S(0, 10)]), ex('Dips', [S(0, 10)])], { name: 'JAMBES' });
+  // Avec une ancienne séance pecs du même nom : c'est elle la référence, pas la séance jambes plus récente.
+  const withPecs = build(target, [legs, lastPecs], {});
+  assert.equal(withPecs.comp.prevDate, lastPecs.date);
+  assert.equal(withPecs.comp.totalExercises, 3);
+  // Sans séance comparable : « première séance », pas de volume comparé à la séance jambes.
+  const onlyLegs = build(target, [legs], {});
+  assert.equal(onlyLegs.comp, null);
+  assert.equal(onlyLegs.volumeVsPrev, null);
+});
+
+test('référence : la séance qui reprend au moins la moitié des exercices passe avant une plus récente qui n\'en partage qu\'un', () => {
+  const close = sess('a', '2026-10-06T10:00:00Z', [ex('Squat', [S(100, 8)]), ex('Gainage', [S(0, 0)], { holdSeconds: 30 }), ex('Leg curl', [S(40, 10)])]);
+  const same = sess('b', '2026-10-01T10:00:00Z', [ex('Rowing', [S(80, 10)]), ex('Tirage', [S(60, 10)]), ex('Gainage', [S(0, 0)], { holdSeconds: 30 })]);
+  const target = sess('c', C, [ex('Rowing', [S(85, 10)]), ex('Tirage', [S(60, 10)]), ex('Gainage', [S(0, 0)], { holdSeconds: 30 })]);
+  const { comp } = build(target, [close, same], {});
+  assert.equal(comp.prevDate, same.date);
 });
 
 test('musculation classique inchangée : hausse / baisse / PR / surcharge', () => {
@@ -133,8 +156,9 @@ test('ressenti saisi par série : remonté dans chaque ligne du récap (n° de s
     [ex('Squat', [withNote(105, 5, 'Genou tire'), S(105, 5), withNote(105, 4, 'Trop dur')])]);
   assert.deepEqual(comp.exercises[0].setNotes, [{ n: 1, t: 'Genou tire' }, { n: 3, t: 'Trop dur' }]);
   // aussi sur un exercice nouveau (sans équivalent précédent)
-  const fresh = compare([ex('Rowing', [S(50, 10)])], [ex('Curl', [withNote(20, 10, 'Super')])]).comp;
-  assert.deepEqual(fresh.exercises[0].setNotes, [{ n: 1, t: 'Super' }]);
+  const fresh = compare([ex('Rowing', [S(50, 10)])], [ex('Rowing', [S(50, 10)]), ex('Curl', [withNote(20, 10, 'Super')])]).comp;
+  assert.equal(fresh.exercises[1].status, 'new');
+  assert.deepEqual(fresh.exercises[1].setNotes, [{ n: 1, t: 'Super' }]);
   // pas de ressenti → tableau vide
   assert.deepEqual(compare([ex('Squat', [S(100, 5)])], [ex('Squat', [S(100, 5)])]).comp.exercises[0].setNotes, []);
 });

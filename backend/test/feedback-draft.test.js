@@ -6,7 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseRepRange, analyzeExercise, analyzeSession, validateDraftOutput, buildPrompt, sessionFingerprint, DraftError } from '../feedback-draft.js';
+import { parseRepRange, analyzeExercise, analyzeSession, validateDraftOutput, buildPrompt, sessionFingerprint, DraftError, pickPreviousSession } from '../feedback-draft.js';
 import { startServer, api, MAIN_COACH_EMAIL, MAIN_COACH_PASSWORD } from './helpers/server.js';
 
 const ex = (name, repsStr, sets, extra = {}) => ({ name, repsStr, sets: sets.map(([weight, reps]) => ({ weight, reps, done: true })), ...extra });
@@ -378,4 +378,27 @@ test('front : carte « Feedback proposé » branchée sur l\'API et câblée dan
   assert.match(html, /`Envoyer à \$\{who/);
   assert.match(html, /À vérifier/);
   assert.match(html, /<AiDraftCard /);
+});
+
+// Cas Michel : mercredi PEC/DOS importé sans titre → nommé « JAMBES » comme le mardi. Le brouillon ne doit
+// jamais prendre une séance jambes (aucun exercice commun) comme « séance précédente ».
+describe('pickPreviousSession : même nom ET même contenu', () => {
+  const S = (weight, reps) => ({ weight, reps, done: true });
+  const s = (id, date, names, extra = {}) => ({ id, userId: 'u1', name: 'JAMBES', date, exercises: names.map(n => ({ name: n, sets: [S(50, 10)] })), ...extra });
+  const target = s('c', '2026-12-02T12:00:00Z', ['Développé couché', 'Traction', 'Dips']);
+  const legs = s('l', '2026-12-01T12:00:00Z', ['Squat', 'Leg press']);
+  const lastPecs = s('w', '2026-11-25T12:00:00Z', ['Développé couché', 'Traction', 'Dips']);
+
+  test('une séance jambes plus récente est ignorée au profit de la dernière séance au même contenu', () => {
+    assert.equal(pickPreviousSession(target, [legs, lastPecs, target]).id, 'w');
+  });
+  test('aucune séance comparable → pas de séance précédente', () => {
+    assert.equal(pickPreviousSession(target, [legs, target]), null);
+  });
+  test('décharge, autre athlète, séance postérieure : jamais la référence', () => {
+    const deload = s('d', '2026-11-30T12:00:00Z', ['Développé couché', 'Traction', 'Dips'], { deload: true });
+    const other = s('o', '2026-11-29T12:00:00Z', ['Développé couché', 'Traction', 'Dips'], { userId: 'u2' });
+    const later = s('f', '2026-12-03T12:00:00Z', ['Développé couché', 'Traction', 'Dips']);
+    assert.equal(pickPreviousSession(target, [deload, other, later, lastPecs]).id, 'w');
+  });
 });

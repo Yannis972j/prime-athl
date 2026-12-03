@@ -1169,6 +1169,10 @@ function toFeedbackList(src) {
   if (Array.isArray(src.pendingCoachFeedbacks)) return src.pendingCoachFeedbacks;
   return src.pendingCoachFeedback ? [src.pendingCoachFeedback] : [];
 }
+// Séries réellement validées d'une séance en cours (sert à ne pas écraser une séance commencée).
+function countDoneSets(exercises) {
+  return (exercises || []).reduce((n, e) => n + ((e && e.sets) || []).filter(s => s && s.done).length, 0);
+}
 function normSessionKey(name) {
   return normExerciseName(name).replace(/[^a-z0-9]+/g, ' ').trim();
 }
@@ -1259,9 +1263,13 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
 
       // Titre de bloc « JEUDI — ÉPAULES B · VOLUME… » (jour + séparateur + titre) : c'est un TITRE (le jour est
       // repris par les lignes suivantes). Avant, il était ignoré et le jeudi gardait le titre du mercredi.
+      // Même chose SANS séparateur (« MERCREDI PEC DOS TRICEPS ») : la ligne était ignorée et le mercredi héritait du
+      // titre du mardi (« JAMBES »). Le reste doit commencer par une lettre : « LUNDI 12 MAI » n'est pas un titre.
       const DAY_TITLE_SEP = /^\s*[—–\-:·|]\s*\S/;
-      const isDayTitle = a => { const up = a.toUpperCase(); return DAYS.some(d => up.startsWith(d) && DAY_TITLE_SEP.test(up.slice(d.length))); };
-      const categoryTitle = a => isDayTitle(a) ? a.replace(/^\S+\s*[—–\-:·|]\s*/, '').trim() : a;
+      const DAY_TITLE_SPACE = /^\s+[A-ZÀ-Ÿ]/;
+      const titleDay = a => { const up = a.toUpperCase(); return DAYS.find(d => up.startsWith(d) && (DAY_TITLE_SEP.test(up.slice(d.length)) || DAY_TITLE_SPACE.test(up.slice(d.length)))) || null; };
+      const isDayTitle = a => !!titleDay(a);
+      const categoryTitle = a => { const d = titleDay(a); return d ? a.slice(d.length).replace(/^\s*[—–\-:·|]?\s*/, '').trim() : a; };
       const isCategoryRow = (row, colJour) => {
         const a = String(row[0]||'').trim();
         if (!a || a === '_') return false;
@@ -1342,11 +1350,22 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
         // Libellé du bloc/circuit courant ("ÉCHAUFFEMENT", "CIRCUIT 2"…) hérité sur les lignes
         // suivantes de la cellule fusionnée, comme lastExplicitStyle/lastRestStr.
         let lastBlockLabel = null;
+        // Jour qui a déjà « pris » le titre courant. Un titre de bloc ne vaut que pour UN jour : un jour sans sa
+        // propre ligne titre n'hérite plus du titre du jour précédent (ex : mercredi PEC/DOS nommé « JAMBES »
+        // comme le mardi, donc comparé aux séances jambes). Il est alors nommé d'après ses muscles.
+        let titleOwnerDay = null;
+        const untitledDays = [];
+        const staleTitle = () => !!(currentDay && titleOwnerDay && titleOwnerDay !== currentDay);
 
         // Ajoute un exercice à son jour (ou à la Bibliothèque si le bloc n'a pas de jour) + à la vue par catégorie.
         const pushExercise = exercise => {
           if (currentDay) {
-            if (!sheetData[currentDay]) sheetData[currentDay] = {category:currentCategory, exercises:[]};
+            if (!sheetData[currentDay]) {
+              const stale = staleTitle();
+              if (stale) untitledDays.push(currentDay);
+              else if (currentCategory) titleOwnerDay = currentDay;
+              sheetData[currentDay] = {category:stale ? '' : currentCategory, exercises:[]};
+            }
             sheetData[currentDay].exercises.push(exercise);
           } else {
             // Bloc SANS jour (ex: séance "TERREVILLE" en tête de fichier, avant tout LUNDI…) :
@@ -1383,7 +1402,7 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
         rows.forEach((row, rowIdx) => {
           if (!row || row.every(c => !String(c||'').trim())) return;
           if (isHeaderRow(row)) { flushDrop(); detectCols(row); return; }
-          if (isCategoryRow(row, colJour)) { flushDrop(); currentCategory = categoryTitle(String(row[0]).trim()); lastMuscle = ''; lastBlockLabel = null; lastRepsTxt = ''; return; }
+          if (isCategoryRow(row, colJour)) { flushDrop(); currentCategory = categoryTitle(String(row[0]).trim()); titleOwnerDay = null; lastMuscle = ''; lastBlockLabel = null; lastRepsTxt = ''; return; }
 
           // Lit le texte d'une cellule cardio en gérant les plages "4-5" auto-converties
           // en dates par Excel (serial 46146 = 4 mai → on reconstitue "4-5" en jour-mois).
@@ -1439,7 +1458,7 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
           // Muscle valide = texte non numérique (une cellule numérique = charge mise par erreur).
           // Cellule vide → on hérite du muscle du bloc (cellule fusionnée), sinon le titre du bloc.
           const muscleValid = muscleRaw && isNaN(parseFloat(muscleRaw));
-          const muscleName = muscleValid ? muscleRaw : (lastMuscle || currentCategory);
+          const muscleName = muscleValid ? muscleRaw : (lastMuscle || (staleTitle() ? '' : currentCategory));
           if (muscleValid) lastMuscle = muscleRaw;
           const seriesNum = parseFloat(String(row[colSeries]||'').replace(',','.'));
 
@@ -1556,6 +1575,13 @@ function parseYannisExcel(file, onSuccess, onError, opts) {
             if (daylessData[k].exercises.length) librarySessions.push(daylessData[k]);
           }
         }
+        // Jours sans ligne titre : nommés d'après leurs muscles — on le dit, pour que le coach ajoute un titre.
+        if (!categoryFallback) untitledDays.forEach(day => {
+          const d = sheetData[day];
+          if (!d || d.category) return;
+          const muscles = [...new Set(d.exercises.map(e => String(e.muscle || '').trim()).filter(Boolean))].slice(0, 3).join(' / ');
+          warnings.push(`Feuille "${sheetName}" : ${day} n'a pas de ligne titre — séance nommée « ${muscles || day} ». Ajoute un titre au-dessus du jour (ex : « ${day} — PEC / DOS ») pour la nommer toi-même.`);
+        });
         // Filet : en mode programme, une ligne d'exercice ne doit atterrir NI dans sheetData
         // (jour) NI dans daylessData (bloc sans jour) que si un bug l'a perdue — on avertit alors.
         if (!categoryFallback) {
@@ -7451,10 +7477,16 @@ function buildSessionComparison(target,history,extraRange){
   // servir de référence : tout apparaissait « NEW » avec un faux « même niveau ». On préfère donc,
   // pour une séance de muscu : (1) la plus récente qui partage au moins un exercice, (2) à défaut la
   // plus récente qui contient du vrai travail de muscu, (3) sinon aucune → « première séance ».
+  // Le nom seul ne suffit pas : un jour importé sans titre héritait du titre du jour précédent (PEC/DOS nommé
+  // « JAMBES »), et la séance se comparait à une séance jambes sans aucun exercice commun. On prend donc :
+  // (1) la plus récente qui reprend au moins la MOITIÉ des exercices (même séance), (2) à défaut la plus
+  // récente qui en partage au moins un, (3) sinon aucune → « première séance ». Plus de repli sur une séance
+  // du même nom sans exercice commun.
   let prev;
   if(targetHasStrength){
-    prev=candidates.find(c=>{const n=strengthNames(c);for(const k of tNames)if(n.has(k))return true;return false;})
-      ||candidates.find(c=>strengthNames(c).size>0)||null;
+    const shared=c=>{const n=strengthNames(c);let k=0;for(const x of tNames)if(n.has(x))k++;return{k,size:n.size};};
+    prev=candidates.find(c=>{const o=shared(c);return o.k>0&&o.k*2>=Math.min(tNames.size,o.size);})
+      ||candidates.find(c=>shared(c).k>0)||null;
   }else prev=candidates[0]||null; // séance 100 % cardio : on compare à la dernière du même nom
   const curVolTotal=sessionVolumeOf(target);
   const volumeVsPrev=prev?{current:curVolTotal,previous:sessionVolumeOf(prev)}:null;
@@ -19975,8 +20007,33 @@ function MainApp({authUser,onLogout,setUser,authToken}){
   // ne pas dépendre de chacun d'eux : sans exercice, SessionScreen déréférence ex.name et
   // plante toute l'appli (un seul ErrorBoundary racine, pas de récupération par écran).
   const STYLE_FROM_TYPE={superset:'SUPERSET',triset:'TRISET',cardio:'CARDIO',abdos:'ABDOS',classic:'CLASSIQUE'};
+  // Séance déjà en cours (écran de séance gardé monté en arrière-plan) au moment d'en démarrer une autre.
+  // SessionScreen garde SES exercices et SON chrono tant qu'il reste monté : démarrer une 2e séance ne
+  // changeait que le NOM. Bug réel (séance de Michel, 2 déc.) : séance PEC/DOS quittée sans la terminer,
+  // puis « JAMBES » démarrée → séance enregistrée « JAMBES » avec les exercices PEC/DOS et 210 min, puis
+  // comparée aux séances jambes. Désormais : séries déjà validées → on demande ; on remplace VRAIMENT la
+  // séance (nouvel écran, instantané local effacé) ou on reprend celle en cours.
+  const[sessionKey,setSessionKey]=React.useState(0);
+  const canReplaceActiveSession=w=>{
+    if(!sessionActive)return true;
+    let done=0;
+    try{
+      const snap=JSON.parse(localStorage.getItem('pa_session_snap')||'null');
+      const exs=snap&&snap.workoutName===workout.name&&Array.isArray(snap.exercises)?snap.exercises:(workout.exercises||[]);
+      done=countDoneSets(exs);
+    }catch{}
+    if(done===0)return true;
+    const cur=workout.name||'Séance',next=(w&&w.name)||'Séance';
+    const ok=confirm(`Une séance est déjà en cours : « ${cur} » (${done} série${done>1?'s':''} validée${done>1?'s':''}).\n\nOK : l'abandonner et démarrer « ${next} ».\nAnnuler : reprendre « ${cur} ».`);
+    if(!ok)setScreen('session');
+    return ok;
+  };
   const startWorkout=(w,opts={})=>{
     if(!w||!Array.isArray(w.exercises)||w.exercises.length===0){alert('Cette séance ne contient aucun exercice.');return;}
+    if(!opts.replaceChecked&&!canReplaceActiveSession(w))return;
+    // Nouvel écran de séance : exercices, chrono et instantané repartent de CETTE séance.
+    try{localStorage.removeItem('pa_session_snap');}catch{}
+    setSessionKey(k=>k+1);
     // Défensif : toute séance démarrée par un chemin CLASSIQUE (pas startWorkoutForAthlete) doit
     // repartir sur une cible NULLE — sinon une cible coach-pour-athlète oubliée (session cancel,
     // reload…) attribuerait cette nouvelle séance à l'ancien athlète.
@@ -20062,8 +20119,11 @@ function MainApp({authUser,onLogout,setUser,authToken}){
     // monte déjà avec le bon athleteName (sinon 1er render = prénom du coach).
     // athleteProfile (champs cp*/goal*) sert à personnaliser le mindset du récap AU PROFIL DE
     // L'ATHLÈTE, pas à celui du coach qui joue la séance pour lui.
+    if(!w||!Array.isArray(w.exercises)||w.exercises.length===0){alert('Cette séance ne contient aucun exercice.');return;}
+    // Vérifié AVANT de changer la cible : en cas de refus, la séance en cours garde son athlète.
+    if(!canReplaceActiveSession(w))return;
     setCoachSessionTarget({athleteId,athleteName,history:Array.isArray(athleteHistory)?athleteHistory:[],athleteGender:athleteGender||'',athleteProfile:athleteProfile||null});
-    startWorkout(w,{keepCoachTarget:true});
+    startWorkout(w,{keepCoachTarget:true,replaceChecked:true});
   };
   // Pop-up de feedback : on l'efface une fois lu, mais le feedback lui-même reste
   // dans la séance (historique) pour consultation ultérieure.
@@ -20403,7 +20463,7 @@ function MainApp({authUser,onLogout,setUser,authToken}){
         {activeCoachFeedback&&showFeedbackRecap&&feedbackRecap&&<FeedbackRecapSheet recap={feedbackRecap} onClose={()=>setShowFeedbackRecap(false)}/>}
         {/* Session gardée montée (display:none) pour préserver la progression quand l'utilisateur navigue */}
         <div style={{height:'100%',overflow:'auto',display:screen==='session'?'block':'none'}}>
-          {sessionActive&&<SessionScreen workout={workout} onUpdateWorkout={setWorkout} onClose={()=>setScreen(null)} onFinish={()=>{setSessionActive(false);setFloatingRest(null);setSessionCoachFeedback(null);try{localStorage.removeItem(SESS_ACTIVE_KEY);localStorage.removeItem('pa_session_snap');}catch{}setCoachSessionTarget(null);setScreen(null);setShowCongrats(true);if(workout.tpMeta){const{programId,weekIndex,sessionIndex}=workout.tpMeta;apiCall('/api/training-programs/'+programId+'/progress',{method:'POST',body:{weekIndex,sessionIndex}}).catch(()=>{});}}} onImportPrograms={updateOwnProgram} onSaveSession={saveSession} history={coachSessionTarget?coachSessionTarget.history:history} firstName={coachSessionTarget?coachSessionTarget.athleteName:profile.firstName} targets={coachSessionTarget?{}:exerciseTargets} importedPrograms={importedPrograms} onRestUpdate={setFloatingRest} coachFeedback={coachSessionTarget?null:sessionFeedbackBanner}/>}
+          {sessionActive&&<SessionScreen key={sessionKey} workout={workout} onUpdateWorkout={setWorkout} onClose={()=>setScreen(null)} onFinish={()=>{setSessionActive(false);setFloatingRest(null);setSessionCoachFeedback(null);try{localStorage.removeItem(SESS_ACTIVE_KEY);localStorage.removeItem('pa_session_snap');}catch{}setCoachSessionTarget(null);setScreen(null);setShowCongrats(true);if(workout.tpMeta){const{programId,weekIndex,sessionIndex}=workout.tpMeta;apiCall('/api/training-programs/'+programId+'/progress',{method:'POST',body:{weekIndex,sessionIndex}}).catch(()=>{});}}} onImportPrograms={updateOwnProgram} onSaveSession={saveSession} history={coachSessionTarget?coachSessionTarget.history:history} firstName={coachSessionTarget?coachSessionTarget.athleteName:profile.firstName} targets={coachSessionTarget?{}:exerciseTargets} importedPrograms={importedPrograms} onRestUpdate={setFloatingRest} coachFeedback={coachSessionTarget?null:sessionFeedbackBanner}/>}
         </div>
         {screen==='editor'&&(
           <div style={{height:'100%',overflow:'auto'}}>
