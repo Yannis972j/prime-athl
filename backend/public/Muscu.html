@@ -1169,6 +1169,10 @@ function toFeedbackList(src) {
   if (Array.isArray(src.pendingCoachFeedbacks)) return src.pendingCoachFeedbacks;
   return src.pendingCoachFeedback ? [src.pendingCoachFeedback] : [];
 }
+// Séries réellement validées d'une séance en cours (sert à ne pas écraser une séance commencée).
+function countDoneSets(exercises) {
+  return (exercises || []).reduce((n, e) => n + ((e && e.sets) || []).filter(s => s && s.done).length, 0);
+}
 function normSessionKey(name) {
   return normExerciseName(name).replace(/[^a-z0-9]+/g, ' ').trim();
 }
@@ -20003,8 +20007,33 @@ function MainApp({authUser,onLogout,setUser,authToken}){
   // ne pas dépendre de chacun d'eux : sans exercice, SessionScreen déréférence ex.name et
   // plante toute l'appli (un seul ErrorBoundary racine, pas de récupération par écran).
   const STYLE_FROM_TYPE={superset:'SUPERSET',triset:'TRISET',cardio:'CARDIO',abdos:'ABDOS',classic:'CLASSIQUE'};
+  // Séance déjà en cours (écran de séance gardé monté en arrière-plan) au moment d'en démarrer une autre.
+  // SessionScreen garde SES exercices et SON chrono tant qu'il reste monté : démarrer une 2e séance ne
+  // changeait que le NOM. Bug réel (séance de Michel, 2 déc.) : séance PEC/DOS quittée sans la terminer,
+  // puis « JAMBES » démarrée → séance enregistrée « JAMBES » avec les exercices PEC/DOS et 210 min, puis
+  // comparée aux séances jambes. Désormais : séries déjà validées → on demande ; on remplace VRAIMENT la
+  // séance (nouvel écran, instantané local effacé) ou on reprend celle en cours.
+  const[sessionKey,setSessionKey]=React.useState(0);
+  const canReplaceActiveSession=w=>{
+    if(!sessionActive)return true;
+    let done=0;
+    try{
+      const snap=JSON.parse(localStorage.getItem('pa_session_snap')||'null');
+      const exs=snap&&snap.workoutName===workout.name&&Array.isArray(snap.exercises)?snap.exercises:(workout.exercises||[]);
+      done=countDoneSets(exs);
+    }catch{}
+    if(done===0)return true;
+    const cur=workout.name||'Séance',next=(w&&w.name)||'Séance';
+    const ok=confirm(`Une séance est déjà en cours : « ${cur} » (${done} série${done>1?'s':''} validée${done>1?'s':''}).\n\nOK : l'abandonner et démarrer « ${next} ».\nAnnuler : reprendre « ${cur} ».`);
+    if(!ok)setScreen('session');
+    return ok;
+  };
   const startWorkout=(w,opts={})=>{
     if(!w||!Array.isArray(w.exercises)||w.exercises.length===0){alert('Cette séance ne contient aucun exercice.');return;}
+    if(!opts.replaceChecked&&!canReplaceActiveSession(w))return;
+    // Nouvel écran de séance : exercices, chrono et instantané repartent de CETTE séance.
+    try{localStorage.removeItem('pa_session_snap');}catch{}
+    setSessionKey(k=>k+1);
     // Défensif : toute séance démarrée par un chemin CLASSIQUE (pas startWorkoutForAthlete) doit
     // repartir sur une cible NULLE — sinon une cible coach-pour-athlète oubliée (session cancel,
     // reload…) attribuerait cette nouvelle séance à l'ancien athlète.
@@ -20090,8 +20119,11 @@ function MainApp({authUser,onLogout,setUser,authToken}){
     // monte déjà avec le bon athleteName (sinon 1er render = prénom du coach).
     // athleteProfile (champs cp*/goal*) sert à personnaliser le mindset du récap AU PROFIL DE
     // L'ATHLÈTE, pas à celui du coach qui joue la séance pour lui.
+    if(!w||!Array.isArray(w.exercises)||w.exercises.length===0){alert('Cette séance ne contient aucun exercice.');return;}
+    // Vérifié AVANT de changer la cible : en cas de refus, la séance en cours garde son athlète.
+    if(!canReplaceActiveSession(w))return;
     setCoachSessionTarget({athleteId,athleteName,history:Array.isArray(athleteHistory)?athleteHistory:[],athleteGender:athleteGender||'',athleteProfile:athleteProfile||null});
-    startWorkout(w,{keepCoachTarget:true});
+    startWorkout(w,{keepCoachTarget:true,replaceChecked:true});
   };
   // Pop-up de feedback : on l'efface une fois lu, mais le feedback lui-même reste
   // dans la séance (historique) pour consultation ultérieure.
@@ -20431,7 +20463,7 @@ function MainApp({authUser,onLogout,setUser,authToken}){
         {activeCoachFeedback&&showFeedbackRecap&&feedbackRecap&&<FeedbackRecapSheet recap={feedbackRecap} onClose={()=>setShowFeedbackRecap(false)}/>}
         {/* Session gardée montée (display:none) pour préserver la progression quand l'utilisateur navigue */}
         <div style={{height:'100%',overflow:'auto',display:screen==='session'?'block':'none'}}>
-          {sessionActive&&<SessionScreen workout={workout} onUpdateWorkout={setWorkout} onClose={()=>setScreen(null)} onFinish={()=>{setSessionActive(false);setFloatingRest(null);setSessionCoachFeedback(null);try{localStorage.removeItem(SESS_ACTIVE_KEY);localStorage.removeItem('pa_session_snap');}catch{}setCoachSessionTarget(null);setScreen(null);setShowCongrats(true);if(workout.tpMeta){const{programId,weekIndex,sessionIndex}=workout.tpMeta;apiCall('/api/training-programs/'+programId+'/progress',{method:'POST',body:{weekIndex,sessionIndex}}).catch(()=>{});}}} onImportPrograms={updateOwnProgram} onSaveSession={saveSession} history={coachSessionTarget?coachSessionTarget.history:history} firstName={coachSessionTarget?coachSessionTarget.athleteName:profile.firstName} targets={coachSessionTarget?{}:exerciseTargets} importedPrograms={importedPrograms} onRestUpdate={setFloatingRest} coachFeedback={coachSessionTarget?null:sessionFeedbackBanner}/>}
+          {sessionActive&&<SessionScreen key={sessionKey} workout={workout} onUpdateWorkout={setWorkout} onClose={()=>setScreen(null)} onFinish={()=>{setSessionActive(false);setFloatingRest(null);setSessionCoachFeedback(null);try{localStorage.removeItem(SESS_ACTIVE_KEY);localStorage.removeItem('pa_session_snap');}catch{}setCoachSessionTarget(null);setScreen(null);setShowCongrats(true);if(workout.tpMeta){const{programId,weekIndex,sessionIndex}=workout.tpMeta;apiCall('/api/training-programs/'+programId+'/progress',{method:'POST',body:{weekIndex,sessionIndex}}).catch(()=>{});}}} onImportPrograms={updateOwnProgram} onSaveSession={saveSession} history={coachSessionTarget?coachSessionTarget.history:history} firstName={coachSessionTarget?coachSessionTarget.athleteName:profile.firstName} targets={coachSessionTarget?{}:exerciseTargets} importedPrograms={importedPrograms} onRestUpdate={setFloatingRest} coachFeedback={coachSessionTarget?null:sessionFeedbackBanner}/>}
         </div>
         {screen==='editor'&&(
           <div style={{height:'100%',overflow:'auto'}}>
