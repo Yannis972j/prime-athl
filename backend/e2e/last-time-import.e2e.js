@@ -1,5 +1,6 @@
 // « Dernière fois » après l'import d'un nouveau programme : la séance du jour porte un NOUVEAU nom
-// (autre titre de bloc), mais l'exercice garde le même nom — sa dernière perf doit s'afficher quand même.
+// (autre titre de bloc). Règle coach : la « Dernière fois » vient uniquement du même exercice dans la
+// MÊME séance → 1re séance de ce type = aucune « Dernière fois », même si l'exercice a déjà été fait ailleurs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.js';
@@ -30,7 +31,7 @@ before(async () => {
 });
 after(async () => { if (browser) await browser.close(); if (srv) await srv.stop(); });
 
-test('athlète (UI) : le « Dernière fois » est retrouvé malgré le nouveau nom de séance', async () => {
+test('athlète (UI) : 1re séance de ce nom → AUCUNE « Dernière fois » (pas de perf empruntée à une autre séance)', async () => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 1000 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
   const errs = []; pg.on('pageerror', e => errs.push(String(e)));
@@ -45,8 +46,9 @@ test('athlète (UI) : le « Dernière fois » est retrouvé malgré le nouveau n
   await pg.waitForTimeout(800);
   const txt = (await pg.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ');
   assert.match(txt, /ÉPAULES B/i, 'séance au nouveau nom');
-  assert.match(txt, /derni[èe]re fois/i, '« Dernière fois » affiché');
-  assert.match(txt, /12 kg × 10 reps/, 'avec la perf de l\'ancienne séance');
+  assert.match(txt, /Rowing menton/i, 'exercice affiché');
+  assert.doesNotMatch(txt, /derni[èe]re fois/i, 'aucune « Dernière fois » : 1re séance de ce type');
+  assert.doesNotMatch(txt, /12\s*kg\s*×\s*10\s*reps/i, 'pas la perf de l\'ancienne séance (autre nom)');
   if (SHOT) await pg.screenshot({ path: `${SHOT}/lt-1-derniere-fois.png` });
   assert.deepEqual(errs, []);
   await ctx.close();

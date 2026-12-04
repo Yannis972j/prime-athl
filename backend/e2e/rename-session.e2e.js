@@ -125,9 +125,9 @@ test('coach (UI) : renommer « JOUR 2 » en « HAUT DU CORPS » met le récap à
   await ctx.close();
 });
 
-// « Dernière fois » SOUS CHAQUE EXERCICE pendant la séance : séances de MÊME NOM que la séance lancée en
-// priorité ; à défaut, repli sur la dernière perf de l'exercice (même nom d'exercice) toutes séances confondues.
-test('athlète (UI) : « Dernière fois 80 kg × 10 reps » sous l\'exercice du même nom, avant comme après renommage', async () => {
+// « Dernière fois » SOUS CHAQUE EXERCICE pendant la séance : uniquement les séances de MÊME NOM que la
+// séance lancée (règle coach), sans repli sur une autre séance qui contient le même exercice.
+test('athlète (UI) : « Dernière fois 80 kg × 10 reps » seulement après renommage au nom de la séance', async () => {
   const mkAthlete = async (email, first) => {
     await api(srv.baseUrl, 'POST', '/api/coach/create-athlete', { token: coach, body: { email, password: PW, firstName: first, lastName: 'Live' } });
     const la = await api(srv.baseUrl, 'POST', '/api/auth/login', { body: { email, password: PW } });
@@ -153,12 +153,12 @@ test('athlète (UI) : « Dernière fois 80 kg × 10 reps » sous l\'exercice du 
     const txt = await pg.evaluate(() => document.body.innerText);
     return { pg, ctx, txt };
   };
-  // Sans renommage : « JOUR 1 » n'a pas le nom de la séance lancée, mais « Squat » garde sa dernière perf (repli)
+  // Sans renommage : « JOUR 1 » n'a pas le nom de la séance lancée → aucune « Dernière fois » pour « Squat »
   await mkAthlete('e2e-rename-ctl@test.local', 'Temoin');
   const ctl = await startAndRead('e2e-rename-ctl@test.local');
   assert.match(ctl.txt, /Squat/, 'séance lancée');
-  assert.match(ctl.txt, /Dernière fois/i, 'repli : même exercice → dernière perf affichée sans renommage');
-  assert.match(ctl.txt, /80 kg × 10 reps/, 'avec la perf de la séance « JOUR 1 »');
+  assert.doesNotMatch(ctl.txt, /Dernière fois/i, 'autre nom de séance : pas de « Dernière fois »');
+  assert.doesNotMatch(ctl.txt, /80 kg × 10 reps/, 'pas la perf de la séance « JOUR 1 »');
   await ctl.ctx.close();
   // Renommage : « JOUR 1 » → « E2E LIVE » (nom de la séance lancée), via l'UI du calendrier
   const b = await mkAthlete('e2e-rename-b@test.local', 'Renomme');

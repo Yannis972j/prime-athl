@@ -52,6 +52,16 @@ test('repère « dernière fois » : séance la plus récente avec distance, hor
   assert.equal(F.lastCardioDistance([], 'SKIERG'), null);
 });
 
+test('repère « dernière fois » pendant la séance : même nom de séance uniquement', () => {
+  const hist = [
+    { ...sess('a', '2026-09-01T10:00:00Z', [sk(1000)]), name: 'CARDIO SKIERG' },
+    { ...sess('b', '2026-10-01T10:00:00Z', [sk(1300)]), name: 'AUTRE SÉANCE' },
+  ];
+  assert.equal(F.lastCardioDistance(hist, 'SKIERG', 'cardio skierg').total, 1000, 'la séance du même nom, pas la plus récente');
+  assert.equal(F.lastCardioDistance(hist, 'SKIERG', 'NOUVELLE SÉANCE'), null, '1re fois de cette séance : rien');
+  assert.equal(F.lastCardioDistance(hist, 'SKIERG', ''), null, 'sans nom de séance : rien');
+});
+
 test('récap : plus loin → ↑ + PR ; moins loin → ↓ ; identique → = ; sans distance → inchangé', () => {
   const up = cmp(sk(1200), sk(1250)).exercises[0];
   assert.equal(up.status, 'up'); assert.equal(up.isPR, true); assert.equal(up.kind, 'cardio');
