@@ -787,11 +787,14 @@ function cardioDistanceTotal(sets) { return (sets || []).reduce((a, s) => a + se
 function fmtThousands(n) { return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'); }
 function fmtDistanceM(m) { return fmtThousands(m) + ' m'; }
 // Dernière fois (séance la plus récente, hors décharge) où l'exercice a une distance enregistrée :
-// { perSet: [m…], total, date } — sert de repère affiché pendant la séance.
-function lastCardioDistance(history, name) {
+// { perSet: [m…], total, date } — sert de repère affiché pendant la séance. Si `workoutName` est donné
+// (séance en cours), seules les séances de MÊME NOM comptent, comme le « Dernière fois » muscu.
+function lastCardioDistance(history, name, workoutName) {
   const k = normExerciseName(name);
   if (!k) return null;
-  const list = (history || []).filter(h => h && !h.deload && h.date).slice().sort((x, y) => new Date(y.date) - new Date(x.date));
+  const sessKey = workoutName === undefined ? null : normExerciseName(workoutName || '');
+  if (sessKey === '') return null;
+  const list = (history || []).filter(h => h && !h.deload && h.date && (sessKey === null || normExerciseName(h.name || '') === sessKey)).slice().sort((x, y) => new Date(y.date) - new Date(x.date));
   for (const h of list) {
     const e = (h.exercises || []).find(x => normExerciseName(x.name) === k && cardioDistanceTotal(x.sets) > 0);
     if (e) return { perSet: (e.sets || []).map(setDistanceM), total: cardioDistanceTotal(e.sets), date: h.date };
@@ -2510,8 +2513,8 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
 
   // Historique multi-séances d'un exercice (les 3 dernières séances NORMALES) — alimente le
   // bloc discret "Dernières perf." déplié au clic sur le nom de l'exo. On ignore les séances de
-  // décharge, comme la référence "dernière fois", et on RESTREINT au même nom de séance (comme
-  // lastExData) pour ne jamais mélanger les perfs de deux séances distinctes portant le même exo.
+  // décharge, comme la référence "dernière fois", et on se LIMITE au même nom de séance (comme
+  // lastExData, sans repli) pour ne jamais mélanger les perfs de deux séances distinctes portant le même exo.
   const exPerfHistory=React.useCallback((exName)=>exerciseRecentPerfs(history,workout?.name,exName),[history,workout?.name]);
 
   // ── Surcharge progressive (signal violet) ──────────────────────────────────
@@ -2562,7 +2565,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
   // restantes reprennent le poids suggéré par l'historique du NOUVEL exercice (0 si jamais fait),
   // et les reps réalisées repartent à 0 puisque ce sera un 1er essai sur ce mouvement précis.
   const swapExercise=(ei,newName,newMuscle)=>{
-    const hist=lastExData[newName];
+    const hist=lastExData[normExerciseName(newName)];
     const catalogEntry=exerciseCatalog.find(c=>c.name.toLowerCase()===newName.trim().toLowerCase());
     const newHoldSeconds=catalogEntry?.holdSeconds||(isHoldExercise(newName)?60:0);
     setExercises(prev=>prev.map((e,i)=>{
@@ -3199,7 +3202,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
           )}
           {ex.style==='CARDIO'&&ex.cardio&&(
             <div style={{marginBottom:24}}>
-              <CardioDistanceCard sets={ex.sets} name={ex.name} coachGoal={(targets&&targets[normExerciseName(ex.name)]&&targets[normExerciseName(ex.name)].distance)||0} last={lastCardioDistance(history,ex.name)} onChange={(si,v)=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx?e:{...e,sets:e.sets.map((x,j)=>j!==si?x:{...x,distance:v})}))} onAdd={()=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx?e:{...e,sets:[...e.sets,{weight:0,reps:0,done:e.sets.every(x=>x.done)}]}))} onRemove={()=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx||e.sets.length<=1?e:{...e,sets:e.sets.slice(0,-1)}))}/>
+              <CardioDistanceCard sets={ex.sets} name={ex.name} coachGoal={(targets&&targets[normExerciseName(ex.name)]&&targets[normExerciseName(ex.name)].distance)||0} last={lastCardioDistance(history,ex.name,workout?.name||'')} onChange={(si,v)=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx?e:{...e,sets:e.sets.map((x,j)=>j!==si?x:{...x,distance:v})}))} onAdd={()=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx?e:{...e,sets:[...e.sets,{weight:0,reps:0,done:e.sets.every(x=>x.done)}]}))} onRemove={()=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx||e.sets.length<=1?e:{...e,sets:e.sets.slice(0,-1)}))}/>
             </div>
           )}
           {!allExDone&&!(ex.style==='CARDIO'&&ex.cardio)&&(
@@ -3510,7 +3513,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                         ))}
                       </div>
                     )}
-                    <CardioDistanceCard sets={ex.sets} name={ex.name} coachGoal={(targets&&targets[normExerciseName(ex.name)]&&targets[normExerciseName(ex.name)].distance)||0} last={lastCardioDistance(history,ex.name)} onChange={(si,v)=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx?e:{...e,sets:e.sets.map((x,j)=>j!==si?x:{...x,distance:v})}))} onAdd={()=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx?e:{...e,sets:[...e.sets,{weight:0,reps:0,done:e.sets.every(x=>x.done)}]}))} onRemove={()=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx||e.sets.length<=1?e:{...e,sets:e.sets.slice(0,-1)}))}/>
+                    <CardioDistanceCard sets={ex.sets} name={ex.name} coachGoal={(targets&&targets[normExerciseName(ex.name)]&&targets[normExerciseName(ex.name)].distance)||0} last={lastCardioDistance(history,ex.name,workout?.name||'')} onChange={(si,v)=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx?e:{...e,sets:e.sets.map((x,j)=>j!==si?x:{...x,distance:v})}))} onAdd={()=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx?e:{...e,sets:[...e.sets,{weight:0,reps:0,done:e.sets.every(x=>x.done)}]}))} onRemove={()=>setExercises(prev=>prev.map((e,idx)=>idx!==safeIdx||e.sets.length<=1?e:{...e,sets:e.sets.slice(0,-1)}))}/>
                     {!allDone&&hasTimer&&(
                       <button className="cd-cta" onClick={()=>startCardioTimer(cardioSeconds(c.duree))} disabled={setTimerSecs>0}>
                         <span style={{display:'flex',alignItems:'center',gap:10,fontSize:16,fontWeight:800,letterSpacing:0.2}}>
@@ -7392,47 +7395,42 @@ function SessionNameEditor({name,onSave,suggestions,titleStyle}){
   );
 }
 
-// « Dernière fois » : dernière perf NORMALE (hors décharge) de chaque exercice, par nom normalisé.
-// On cherche d'abord dans les séances de MÊME NOM que la séance en cours (un même exo présent dans deux
-// séances — FORCE 6-8 reps / VOLUME 12-15 — ne doit pas emprunter la perf de l'autre). REPLI : un exercice
-// jamais fait sous CE nom de séance reprend sa dernière perf toutes séances confondues — sinon, après
-// l'import d'un nouveau programme (séances renommées), le « Dernière fois » disparaissait alors que
-// l'exercice porte exactement le même nom.
+// « Dernière fois » : dernière perf NORMALE (hors décharge) de chaque exercice, par nom normalisé, prise
+// UNIQUEMENT dans les séances de MÊME NOM que la séance en cours (règle coach) : même exercice, même séance.
+// Un exercice jamais fait sous CE nom de séance (1re séance de ce type, nouveau programme, séance de
+// Bibliothèque…) n'a AUCUNE « Dernière fois » — pas de repli sur une autre séance qui contient le même
+// exercice (avant : « Crusify raise » d'ÉPAULES C affichait la perf d'une autre séance dès la 1re fois).
+// Sans nom de séance : aucune référence.
+function sameSessionHistory(history, workoutName) {
+  const sessKey = normExerciseName(workoutName || '');
+  if (!sessKey) return [];
+  return [...(history || [])]
+    .filter(h => h && !h.deload && normExerciseName(h.name || '') === sessKey)
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+}
 function buildLastExData(history, workoutName) {
   const map = {};
-  const sessKey = normExerciseName(workoutName || '');
-  const normal = [...(history || [])].filter(h => !h.deload).sort((a, b) => new Date(b.date) - new Date(a.date));
-  const fill = list => {
-    for (const h of list) {
-      for (const he of (h.exercises || [])) {
-        const k = normExerciseName(he.name);
-        if (k && !map[k]) {
-          const best = (he.sets || []).reduce((b, s) => !b || (s.weight || 0) > (b.weight || 0) ? s : b, null);
-          if (best) map[k] = { weight: best.weight, reps: best.reps, allSets: he.sets };
-        }
+  for (const h of sameSessionHistory(history, workoutName)) {
+    for (const he of (h.exercises || [])) {
+      const k = normExerciseName(he.name);
+      if (k && !map[k]) {
+        const best = (he.sets || []).reduce((b, s) => !b || (s.weight || 0) > (b.weight || 0) ? s : b, null);
+        if (best) map[k] = { weight: best.weight, reps: best.reps, allSets: he.sets };
       }
     }
-  };
-  fill(normal.filter(h => !sessKey || normExerciseName(h.name || '') === sessKey));
-  if (sessKey) fill(normal);
+  }
   return map;
 }
-// Les 3 dernières perfs NORMALES d'un exercice (même repli que buildLastExData).
+// Les 3 dernières perfs NORMALES d'un exercice, même règle que buildLastExData (même séance uniquement).
 function exerciseRecentPerfs(history, workoutName, exName) {
   if (!exName) return [];
   const k = normExerciseName(exName);
-  const sessKey = normExerciseName(workoutName || '');
-  const normal = [...(history || [])].filter(h => !h.deload).sort((a, b) => new Date(b.date) - new Date(a.date));
-  const collect = list => {
-    const results = [];
-    for (const h of list) {
-      const match = (h.exercises || []).find(e => normExerciseName(e.name) === k);
-      if (match && (match.sets || []).length) { results.push({ date: h.date, sets: match.sets }); if (results.length >= 3) break; }
-    }
-    return results;
-  };
-  const same = collect(normal.filter(h => !sessKey || normExerciseName(h.name || '') === sessKey));
-  return same.length || !sessKey ? same : collect(normal);
+  const results = [];
+  for (const h of sameSessionHistory(history, workoutName)) {
+    const match = (h.exercises || []).find(e => normExerciseName(e.name) === k);
+    if (match && (match.sets || []).length) { results.push({ date: h.date, sets: match.sets }); if (results.length >= 3) break; }
+  }
+  return results;
 }
 
 // `history` = toutes les séances de l'athlète ; `target` = la séance à analyser.
@@ -7471,8 +7469,8 @@ function buildSessionComparison(target,history,extraRange){
     .filter(s=>s&&s!==target&&!s.deload&&tKey&&normExerciseName(s.name||'')===tKey&&(target.id?s.id!==target.id:true)&&new Date(s.date||0).getTime()<tTime)
     .sort((a,b)=>new Date(b.date||0).getTime()-new Date(a.date||0).getTime());
   // PAS de repli sur une séance d'un AUTRE nom : une séance qui ouvre un nouveau programme (autre titre de bloc) est une
-  // « première séance » — la comparer à une séance de l'ancien programme donnait un faux « Séance en recul ». Seule la
-  // référence par exercice (« Dernière fois » sous chaque série, buildLastExData) a un repli sur le nom de l'exercice.
+  // « première séance » — la comparer à une séance de l'ancien programme donnait un faux « Séance en recul ». Même
+  // règle pour la référence par exercice (« Dernière fois » sous chaque série, buildLastExData).
   // Une séance précédente VIDE (validée sans aucune série — seul le cardio est conservé) ne doit pas
   // servir de référence : tout apparaissait « NEW » avec un faux « même niveau ». On préfère donc,
   // pour une séance de muscu : (1) la plus récente qui partage au moins un exercice, (2) à défaut la
