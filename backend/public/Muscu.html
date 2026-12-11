@@ -914,6 +914,33 @@ function newDropSeries(ex) {
   const steps = dropSteps(ex), tail = ex.sets.slice(-steps);
   return tail.map((st, k) => ({ ...st, reps: 0, done: false, dropStep: k, note: undefined }));
 }
+// ── Progression d'un drop set : on juge le TOTAL de reps de la série (départ + drops), bien plus stable
+// que chaque palier pris seul (les drops sont poussés à l'échec, leurs reps dépendent de la fatigue).
+// `sets` = paliers à plat avec dropStep. Retourne un total par série ; une série non terminée garde son
+// total partiel (done:true seulement quand `onlyDone`).
+function dropSeriesTotals(sets, onlyDone) {
+  const out = [];
+  (sets || []).forEach(s => {
+    if ((s.dropStep || 0) === 0 || !out.length) out.push({ reps: 0, steps: 0, loads: [], complete: true });
+    const cur = out[out.length - 1];
+    cur.steps++; cur.loads.push(s.weight || 0);
+    if (onlyDone && !s.done) cur.complete = false;
+    else cur.reps += s.reps || 0;
+  });
+  return out;
+}
+// Les charges de la série précédente sont-elles les mêmes ? Sinon le total n'est PAS comparable.
+function dropSameLoads(a, b) {
+  return !!a && !!b && a.loads.length === b.loads.length && a.loads.every((w, i) => Math.abs(w - b.loads[i]) < 0.01);
+}
+// Charges proposées pour la prochaine fois quand le départ a atteint le haut de la fourchette :
+// départ +1 kg (+2,5 kg au-delà de 20 kg), drops gardent les mêmes proportions, arrondis à 0,5 kg.
+function dropNextLoads(loads) {
+  const start = loads[0] || 0;
+  if (!(start > 0)) return loads.slice();
+  const ns = start + (start >= 20 ? 2.5 : 1);
+  return loads.map((w, i) => i === 0 ? ns : Math.round((w / start) * ns * 2) / 2);
+}
 function seriesLabel(ex, rep) {
   return seriesCount(ex) + '×' + rep + (isSideHoldEx(ex) ? '/côté' : '');
 }
@@ -2536,7 +2563,20 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
     const sets=(prev?.allSets||[]).filter(s=>(s.reps||0)>0||(s.repsL||0)>0||(s.repsR||0)>0);
     if(!sets.length)return false;
     if(isUnilateralEx(ex))return sets.every(s=>(s.repsL||0)>=top&&(s.repsR||0)>=top);
-    return sets.every(s=>(s.reps||0)>=top);
+    // Drop set : on ne juge que le DÉPART (les drops sont poussés à l'échec, leurs reps ne sont pas une cible).
+    const base=isDropSet(ex)?sets.filter(s=>(s.dropStep||0)===0):sets;
+    return base.length>0&&base.every(s=>(s.reps||0)>=top);
+  };
+  // Drop set : total de reps par série vs dernière séance + charges proposées si le départ a atteint le haut.
+  const dropTotalInfo=(ex,i)=>{
+    if(!isDropSet(ex))return null;
+    const k=setSeries(ex,i), cur=dropSeriesTotals(ex.sets,true)[k];
+    if(!cur||!cur.complete||cur.reps<=0)return null;
+    const prevSets=(lastExData[normExerciseName(ex.name)]?.allSets||[]).filter(x=>x.dropStep!==undefined||(x.reps||0)>0);
+    const prev=prevSets.some(x=>(x.dropStep||0)>0)?dropSeriesTotals(prevSets,false)[k]:null;
+    const comparable=dropSameLoads(prev,cur);
+    return{k,total:cur.reps,prevTotal:prev?prev.reps:null,comparable,delta:comparable?cur.reps-prev.reps:null,
+      next:overloadDue(ex)?dropNextLoads(cur.loads):null};
   };
 
   // ── Remplacement d'exercice en cours de séance (ex: machine prise) ─────────
@@ -3537,7 +3577,9 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                   const isNext=!s.done&&ex.sets.findIndex(x=>!x.done)===i;
 
                   if(s.done){
+                    const dti=isDropSet(ex)&&(i===ex.sets.length-1||(ex.sets[i+1].dropStep||0)===0)?dropTotalInfo(ex,i):null;
                     return(
+                      <React.Fragment key={i}>
                       <div key={i} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 16px',borderRadius:14,background:'rgba(var(--brand-rgb),0.05)',border:'1px solid rgba(var(--brand-rgb),0.13)',transition:'background 0.25s,border-color 0.25s'}}>
                         <div style={{width:22,height:22,borderRadius:11,background:T.accent,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
                           <Icon name="check" size={12} stroke="#fff" strokeWidth={3}/>
@@ -3563,6 +3605,23 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                         </div>
                         <button onClick={()=>updSet(currentEx,i,{done:false})} style={{padding:'4px 10px',borderRadius:8,border:'1px solid rgba(255,255,255,0.07)',background:'transparent',color:T.textFaint,fontSize:10,fontWeight:600,cursor:'pointer',flexShrink:0}}>modifier</button>
                       </div>
+                      {dti&&(
+                        <div data-testid="drop-total" style={{margin:'-2px 0 2px',padding:'9px 14px',borderRadius:12,background:'rgba(167,139,250,0.10)',border:'1px solid rgba(167,139,250,0.35)'}}>
+                          <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+                            <span style={{fontSize:10,fontWeight:800,color:VIOLET,letterSpacing:0.5,textTransform:'uppercase'}}>Σ Total série {dti.k+1}</span>
+                            <span style={{fontSize:20,fontWeight:800,color:T.text,fontVariantNumeric:'tabular-nums',lineHeight:1}}>{dti.total}<span style={{fontSize:11,color:T.textFaint,fontWeight:600,marginLeft:3}}>reps</span></span>
+                            {dti.comparable&&dti.delta!==0&&<span data-testid="drop-delta" style={{fontSize:11,fontWeight:800,color:dti.delta>0?T.good:'#E0605A'}}>{dti.delta>0?'▲ +':'▼ '}{dti.delta}</span>}
+                            {dti.comparable&&dti.delta===0&&<span style={{fontSize:11,fontWeight:700,color:T.textDim}}>= pareil</span>}
+                            <span style={{flex:1}}/>
+                            {dti.prevTotal!=null&&<span style={{fontSize:10,color:T.textFaint,fontWeight:600}}>dernière fois {dti.prevTotal}</span>}
+                          </div>
+                          {dti.prevTotal!=null&&!dti.comparable&&<div style={{fontSize:10,color:T.textFaint,marginTop:4}}>Charges différentes de la dernière fois : total non comparable.</div>}
+                          {dti.next&&(
+                            <div data-testid="drop-next" style={{fontSize:11,color:VIOLET,fontWeight:700,marginTop:6}}>↑ Départ au haut de la fourchette → prochaine fois : {dti.next.join(' → ')} kg</div>
+                          )}
+                        </div>
+                      )}
+                      </React.Fragment>
                     );
                   }
 
@@ -11978,6 +12037,13 @@ function CoachEditSessionModal({session,athleteName,onClose,onDone}){
                         </>)}
                       </div>
                     ))}
+                    {isDropSet(ex)&&(()=>{const tt=dropSeriesTotals(ex.sets,false);return(
+                      <div data-testid="edit-drop-total" style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',marginTop:8,padding:'8px 12px',borderRadius:10,background:'rgba(167,139,250,0.10)',border:'1px solid rgba(167,139,250,0.35)'}}>
+                        <span style={{fontSize:10,fontWeight:800,color:'#A78BFA',letterSpacing:0.5,textTransform:'uppercase'}}>Σ Total par série</span>
+                        {tt.map((x,k)=><span key={k} style={{fontSize:12,fontWeight:800,color:T.text,fontVariantNumeric:'tabular-nums'}}>S{k+1} <span style={{color:'#A78BFA'}}>{x.reps}</span><span style={{fontSize:10,color:T.textFaint,fontWeight:600}}> reps</span></span>)}
+                        {tt.length>1&&<span style={{fontSize:11,color:T.textDim,fontWeight:700,marginLeft:'auto'}}>= {tt.reduce((a,x)=>a+x.reps,0)}</span>}
+                      </div>
+                    );})()}
                     <div style={{display:'flex',gap:8,marginTop:8}}>
                       <button onClick={addSet} style={{flex:1,height:34,borderRadius:10,border:'1px dashed rgba(var(--brand-rgb),0.4)',background:'rgba(var(--brand-rgb),0.06)',color:T.accent,fontSize:11,fontWeight:700,cursor:'pointer'}}>+ Ajouter une série</button>
                       {(ex.sets||[]).length>0&&<button onClick={delLastSet} style={{height:34,padding:'0 12px',borderRadius:10,border:'1px solid rgba(255,255,255,0.1)',background:'rgba(255,255,255,0.03)',color:T.textDim,fontSize:11,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap'}}>− Retirer la dernière</button>}
