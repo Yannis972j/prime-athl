@@ -2537,6 +2537,19 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
   // "LEG PRESS" (importé depuis Excel en majuscules la fois d'avant) : la suggestion "dernière
   // fois" disparaît silencieusement dès que la même variante n'est pas retapée à l'identique.
   const lastExData=React.useMemo(()=>buildLastExData(history,workout?.name),[history,workout?.name]);
+  // Exercice non marqué « unilatéral » mais fait en G/D la dernière fois → on le marque (mode G/D, comparaison
+  // par côté). Ne touche ni aux gainages chronométrés, ni aux cardios, ni aux drop sets.
+  React.useEffect(()=>{
+    setExercises(prev=>{
+      let changed=false;
+      const next=prev.map(e=>{
+        if(!e||e.unilateral||isUnilateralName(e.name)||e.style==='CARDIO'||e.holdSeconds>0||isDropSet(e))return e;
+        if(!histWasUnilateral(lastExData[normExerciseName(e.name)]))return e;
+        changed=true;return{...e,unilateral:true};
+      });
+      return changed?next:prev;
+    });
+  },[lastExData,exercises.length]);
 
   // Historique multi-séances d'un exercice (les 3 dernières séances NORMALES) — alimente le
   // bloc discret "Dernières perf." déplié au clic sur le nom de l'exo. On ignore les séances de
@@ -3588,7 +3601,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                         <div style={{flex:1,display:'flex',alignItems:'baseline',gap:3}}>
                           {ex.holdSeconds>0?(
                             <span style={{fontSize:19,fontWeight:700,color:T.textDim,fontVariantNumeric:'tabular-nums'}}>{isSideHoldEx(ex)?`D ${fmtHoldDuration(ex.holdSeconds)} · G ${fmtHoldDuration(ex.holdSeconds)}`:`${fmtHoldDuration(ex.holdSeconds)} tenues`}</span>
-                          ):isUnilateralEx(ex)?(<>
+                          ):isUnilateralEx(ex)&&(s.repsL||s.repsR||!s.reps)?(<>
                             <span style={{fontSize:19,fontWeight:700,color:T.textDim,fontVariantNumeric:'tabular-nums'}}>{s.weight||0}</span>
                             <span style={{fontSize:10,color:T.textFaint}}>kg</span>
                             <span style={{fontSize:12,color:'rgba(255,255,255,0.18)',margin:'0 6px'}}>×</span>
@@ -7466,6 +7479,13 @@ function sameSessionHistory(history, workoutName) {
   return [...(history || [])]
     .filter(h => h && !h.deload && normExerciseName(h.name || '') === sessKey)
     .sort((a, b) => new Date(b.date) - new Date(a.date));
+}
+// La dernière fois a-t-elle été saisie en gauche/droite (repsL/repsR) ? Sert à garder le mode G/D quand le
+// nouvel exercice (programme réimporté, ajouté par le coach…) n'est plus marqué « unilatéral » alors que
+// l'historique, lui, l'est : sinon un seul champ de reps, des totaux G+D mélangés à du G/D et un faux
+// signal de surcharge (le total G+D dépasse le haut de la fourchette alors que chaque côté non).
+function histWasUnilateral(prev) {
+  return !!(prev && (prev.allSets || []).some(s => (s.repsL || 0) > 0 || (s.repsR || 0) > 0));
 }
 function buildLastExData(history, workoutName) {
   const map = {};
