@@ -24,6 +24,7 @@ test('total de reps par série (départ + drops)', () => {
   const t = plain(F.dropSeriesTotals(mk([12, 10, 6, 12, 8, 7]), false));
   assert.deepEqual(t.map(x => x.reps), [28, 27]);
   assert.deepEqual(t[0].loads, [12, 9, 6]);
+  assert.deepEqual(t[0].parts, [{ weight: 12, reps: 12 }, { weight: 9, reps: 10 }, { weight: 6, reps: 6 }]);
 });
 
 test('série non terminée : marquée incomplète et ses paliers non faits ne comptent pas', () => {

@@ -55,6 +55,11 @@ test('athlète : total de la série vs dernière fois (+6) et charges proposées
   }
   assert.ok(await banner.count(), 'le drop set est atteint');
   assert.equal(await pg.locator('[data-testid="drop-total"]').count(), 0, 'pas de total avant la fin de la série');
+  // AVANT de commencer la série : la dernière fois (total à battre + paliers) est déjà affichée.
+  const pre = (await pg.locator('[data-testid="drop-prev-total"]').first().innerText()).replace(/\s+/g, ' ');
+  assert.match(pre, /Dernière fois · série 1/i);
+  assert.match(pre, /28\s*reps à battre/i);
+  assert.match(pre, /12 kg × 12\s*→\s*9 kg × 10\s*→\s*6 kg × 6/);
   for (const reps of [12, 10, 12]) {
     const inp = pg.locator('[data-testid="drop-step"]').locator('xpath=..').locator('input').nth(1);
     await inp.fill(String(reps)); await inp.blur(); await pg.waitForTimeout(300);
