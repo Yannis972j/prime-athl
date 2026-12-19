@@ -1790,13 +1790,15 @@ function makeHandleProgramExcel(fileRef, onImportPrograms, setMsg, setPreview, a
 // ── Workout Editor Screen ─────────────────────────────────
 // Couleurs par style
 // CLASSIQUE=gris, SUPERSET=bleu, TRISET=rose, ABDOS=vert, CARDIO=orange
-const STYLE_COLORS={CLASSIQUE:'#C8C8DC',SUPERSET:'#5A8AE0',TRISET:'#A060D0',ABDOS:'#2CC4A0',CARDIO:'#C89040',ECHAUFFEMENT:'#E0785A'};
+const STYLE_COLORS={CLASSIQUE:'#C8C8DC',SUPERSET:'#5A8AE0',TRISET:'#A060D0',ABDOS:'#2CC4A0',CARDIO:'#C89040',ECHAUFFEMENT:'#E0785A',DROPSET:'#E07020'};
 function groupExercises(exercises){
   const groups=[];
   let i=0;
   while(i<exercises.length){
     const ex=exercises[i];
     const s=ex.style||'CLASSIQUE';
+    // Drop set (série dégressive) : bloc à part « DROP SET », pas « CLASSIQUE » (les paliers s'enchaînent sans repos).
+    if(isDropSet(ex)){groups.push({style:'DROPSET',color:STYLE_COLORS.DROPSET,items:[{ex,idx:i}]});i++;continue;}
     if(s==='SUPERSET'||s==='TRISET'||s==='ABDOS'){
       // SUPERSET = 2 exos max, TRISET = 3 exos max, ABDOS = illimité (bloc ab)
       const maxItems=s==='SUPERSET'?2:s==='TRISET'?3:Infinity;
@@ -1834,6 +1836,7 @@ function groupHeaderInfo(g){
   if(g.style==='SUPERSET'){hTxt='SUPERSET';hSub=n+' exos enchaînés · sans repos entre eux';}
   else if(g.style==='TRISET'){hTxt='TRI-SET';hSub=n+' exos enchaînés · sans repos entre eux';}
   else if(g.style==='ABDOS'){hTxt=blk||'ABDOS';hSub=isWarm?'à faire en premier':'enchaîner sans repos';}
+  else if(g.style==='DROPSET'){hTxt='DROP SET';hSub='paliers enchaînés · sans repos';}
   return{hTxt,hSub,color,isWarm};
 }
 
@@ -3881,8 +3884,8 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
             const borderColor=blockActive?`${color}66`:blockDone?'rgba(255,255,255,0.05)':`${color}30`;
             const bgColor=blockActive?`${color}0d`:'rgba(255,255,255,0.015)';
 
-            const labelMap={CLASSIQUE:'CLASSIQUE',SUPERSET:'SUPERSET',TRISET:'TRI-SET',ABDOS:'ABDOS',CARDIO:'CARDIO'};
-            const subMap={CLASSIQUE:'',SUPERSET:'· enchaîner sans repos',TRISET:'· enchaîner sans repos',ABDOS:'· Abdominaux',CARDIO:''};
+            const labelMap={CLASSIQUE:'CLASSIQUE',SUPERSET:'SUPERSET',TRISET:'TRI-SET',ABDOS:'ABDOS',CARDIO:'CARDIO',DROPSET:'DROP SET'};
+            const subMap={CLASSIQUE:'',SUPERSET:'· enchaîner sans repos',TRISET:'· enchaîner sans repos',ABDOS:'· Abdominaux',CARDIO:'',DROPSET:'· paliers sans repos'};
             const label=group.label||labelMap[group.style]||group.style;
             const sub=group.label?(group.label==='ÉCHAUFFEMENT'?'· à faire en premier':'· enchaîner sans repos'):(subMap[group.style]||'');
 
@@ -8761,8 +8764,8 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
                       {(()=>{
                         const groups=groupExercises(displayExercises);
                         let shown=0;const els=[];
-                        const labelMap={CLASSIQUE:'CLASSIQUE',SUPERSET:'SUPERSET',TRISET:'TRI-SET',ABDOS:'ABDOS',CARDIO:'CARDIO'};
-                        const subMap={CLASSIQUE:'',SUPERSET:'· enchaîner sans repos',TRISET:'· enchaîner sans repos',ABDOS:'',CARDIO:''};
+                        const labelMap={CLASSIQUE:'CLASSIQUE',SUPERSET:'SUPERSET',TRISET:'TRI-SET',ABDOS:'ABDOS',CARDIO:'CARDIO',DROPSET:'DROP SET'};
+                        const subMap={CLASSIQUE:'',SUPERSET:'· enchaîner sans repos',TRISET:'· enchaîner sans repos',ABDOS:'',CARDIO:'',DROPSET:'· paliers sans repos'};
                         for(const group of groups){
                           els.push(
                             <div key={group.items[0].idx} style={{borderRadius:10,border:`1px solid ${group.color}44`,overflow:'hidden'}}>
@@ -8776,12 +8779,12 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
                                   {bi>0&&<span style={{fontSize:9,color:group.color,fontWeight:700}}>↓</span>}
                                   <div style={{flex:1,minWidth:0}}>
                                     <div style={{fontSize:12,fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{ex.name}</div>
-                                    {group.style==='CLASSIQUE'&&(showHist&&ex.sets.some(x=>(x.weight||0)>0||(x.reps||0)>0)
+                                    {(group.style==='CLASSIQUE'||group.style==='DROPSET')&&(showHist&&ex.sets.some(x=>(x.weight||0)>0||(x.reps||0)>0)
                                       ?<div data-testid="hist-sets" style={{fontSize:10.5,color:T.textDim,marginTop:2,lineHeight:1.5}}>{ex.sets.map(x=>`${x.weight>0?x.weight+' kg × ':''}${x.reps||0}`).join('  ·  ')}</div>
                                       :<div style={{fontSize:10,color:T.textFaint,marginTop:1}}>{seriesCount(ex)} séries · {ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?'} reps{isDropSet(ex)?' · drop ×'+dropSteps(ex):''}</div>)}
                                   </div>
-                                  {group.style!=='CLASSIQUE'&&<span style={{fontSize:10,color:T.textFaint,flexShrink:0}}>{seriesLabel(ex,ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?')}</span>}
-                                  {group.style==='CLASSIQUE'&&<span style={{fontSize:10,color:T.textFaint,flexShrink:0}}>{seriesLabel(ex,ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?')}</span>}
+                                  {group.style!=='CLASSIQUE'&&group.style!=='DROPSET'&&<span style={{fontSize:10,color:T.textFaint,flexShrink:0}}>{seriesLabel(ex,ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?')}</span>}
+                                  {(group.style==='CLASSIQUE'||group.style==='DROPSET')&&<span style={{fontSize:10,color:T.textFaint,flexShrink:0}}>{seriesLabel(ex,ex.sets[0]?.targetStr||ex.sets[0]?.target||ex.sets[0]?.reps||'?')}</span>}
                                 </div>
                               ))}
                             </div>
@@ -12912,7 +12915,7 @@ function groupExercisesByType(exercises){
   });
   // style ("SUPERSET"/"TRISET"/"ABDOS"/"CARDIO"/"CLASSIQUE") + libellé de circuit : même vocabulaire que
   // groupExercises(), pour afficher les mêmes en-têtes partout (voir groupHeaderInfo).
-  groups.forEach(g=>{g.style=g.type==='classic'?'CLASSIQUE':g.type.toUpperCase();g.label=g.type==='abdos'?(g.items[0].block||null):null;});
+  groups.forEach(g=>{g.style=g.type==='classic'?'CLASSIQUE':g.type.toUpperCase();g.label=g.type==='abdos'?(g.items[0].block||null):null;if(g.type==='classic'&&g.items.length===1&&isDropSet(g.items[0]))g.style='DROPSET';});
   return groups;
 }
 
