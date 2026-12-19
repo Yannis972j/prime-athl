@@ -921,9 +921,9 @@ function newDropSeries(ex) {
 function dropSeriesTotals(sets, onlyDone) {
   const out = [];
   (sets || []).forEach(s => {
-    if ((s.dropStep || 0) === 0 || !out.length) out.push({ reps: 0, steps: 0, loads: [], complete: true });
+    if ((s.dropStep || 0) === 0 || !out.length) out.push({ reps: 0, steps: 0, loads: [], parts: [], complete: true });
     const cur = out[out.length - 1];
-    cur.steps++; cur.loads.push(s.weight || 0);
+    cur.steps++; cur.loads.push(s.weight || 0); cur.parts.push({ weight: s.weight || 0, reps: s.reps || 0 });
     if (onlyDone && !s.done) cur.complete = false;
     else cur.reps += s.reps || 0;
   });
@@ -2584,6 +2584,15 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
     return base.length>0&&base.every(s=>(s.reps||0)>=top);
   };
   // Drop set : total de reps par série vs dernière séance + charges proposées si le départ a atteint le haut.
+  // Drop set : la série de la dernière fois qui correspond à celle qu'on s'apprête à faire — affichée AVANT de
+  // commencer (cible à battre), pas seulement après coup.
+  const dropPrevSeries=(ex,i)=>{
+    if(!isDropSet(ex))return null;
+    const prevSets=(lastExData[normExerciseName(ex.name)]?.allSets||[]).filter(x=>(x.reps||0)>0||(x.weight||0)>0);
+    if(!prevSets.some(x=>(x.dropStep||0)>0))return null;
+    const p=dropSeriesTotals(prevSets,false)[setSeries(ex,i)];
+    return p&&p.reps>0?{k:setSeries(ex,i),total:p.reps,parts:p.parts}:null;
+  };
   const dropTotalInfo=(ex,i)=>{
     if(!isDropSet(ex))return null;
     const k=setSeries(ex,i), cur=dropSeriesTotals(ex.sets,true)[k];
@@ -3656,6 +3665,15 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                             <span style={{fontSize:10,color:T.textDim,fontWeight:600,flex:1,textAlign:'right'}}>{dropStepOf(ex,i)<dropSteps(ex)-1?'enchaîne sans repos':'puis repos'}</span>
                           </div>
                         )}
+                        {isDropSet(ex)&&dropStepOf(ex,i)===0&&(()=>{const dp=dropPrevSeries(ex,i);return dp?(
+                          <div data-testid="drop-prev-total" style={{padding:'7px 12px',background:'rgba(167,139,250,0.10)',borderBottom:'1px solid rgba(167,139,250,0.3)'}}>
+                            <div style={{display:'flex',alignItems:'baseline',gap:8}}>
+                              <span style={{fontSize:9.5,fontWeight:800,color:VIOLET,letterSpacing:0.5,textTransform:'uppercase'}}>Σ Dernière fois · série {dp.k+1}</span>
+                              <span style={{fontSize:16,fontWeight:800,color:T.text,fontVariantNumeric:'tabular-nums'}}>{dp.total}<span style={{fontSize:10,color:T.textFaint,fontWeight:600,marginLeft:3}}>reps à battre</span></span>
+                            </div>
+                            <div style={{fontSize:10.5,color:T.textDim,fontWeight:600,marginTop:2}}>{dp.parts.map(x=>`${x.weight} kg × ${x.reps}`).join('  →  ')}</div>
+                          </div>
+                        ):null;})()}
                         {/* Surcharge progressive hint */}
                         {prev&&(
                           <div style={{display:'flex',alignItems:'center',gap:8,padding:'5px 12px',background:'rgba(44,196,160,0.06)',borderBottom:'1px solid rgba(var(--brand-rgb),0.12)'}}>
