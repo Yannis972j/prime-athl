@@ -2407,7 +2407,7 @@ function CardioDistanceCard({sets,last,name,coachGoal,onChange,onAdd,onRemove}){
   );
 }
 
-function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportPrograms,onSaveSession,history,firstName,targets={},importedPrograms,onRestUpdate,coachFeedback}){
+function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportPrograms,onSaveSession,history,firstName,targets={},importedPrograms,onRestUpdate,coachFeedback,autoOverload=false}){
   const SNAP_KEY='pa_session_snap';
   const[showRpe,setShowRpe]=React.useState(false);
   const[perfOpenFor,setPerfOpenFor]=React.useState(null); // nom d'exo dont l'historique "dernières perf" est déplié
@@ -2731,7 +2731,23 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
           if(hSet&&hSet.weight>0){exChanged=true;return{...s,weight:hSet.weight};}
           return s;
         });
-        if(exChanged){anyChange=true;return{...ex,sets:newSets};}
+        let out=exChanged?{...ex,sets:newSets}:ex;
+        // Surcharge progressive APPLIQUÉE d'office quand il n'y a pas de coach pour la valider : haut de la
+        // fourchette atteint partout la dernière fois → charge = dernière charge max + 1 kg (assisté : −1 kg),
+        // même règle que la montée proposée au coach. Jamais en dessous de la charge déjà prévue, jamais
+        // si le coach a posé une charge cible, ni sur un drop set / cardio / gainage / semaine de décharge.
+        if(autoOverload&&hist&&!tgtW&&!isDropSet(out)&&out.style!=='CARDIO'&&!(out.holdSeconds>0)&&overloadDue(out)){
+          const ws=(hist.allSets||[]).map(x=>parseFloat(x.weight)||0).filter(w=>w>0);
+          if(ws.length){
+            const assisted=isAssistedEx(out),mx=Math.max(...ws),newW=assisted?Math.max(0,mx-1):mx+1;
+            const cur=Math.max(...out.sets.filter(x=>!x.done).map(x=>parseFloat(x.weight)||0),0);
+            if(assisted?(cur>newW||cur===0):cur<newW){
+              out={...out,autoOverload:{from:cur,to:newW,last:mx},weightStr:String(newW),sets:out.sets.map(x=>x.done?x:{...x,weight:newW})};
+              exChanged=true;
+            }
+          }
+        }
+        if(exChanged){anyChange=true;return out;}
         return ex;
       });
       return anyChange?next:prev;
@@ -3211,7 +3227,7 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
             {overloadDue(ex)&&(
               <div title="Tu as atteint le haut de la fourchette la dernière fois — prêt à monter la charge" style={{display:'inline-flex',alignItems:'center',gap:5,padding:'5px 12px',borderRadius:999,background:`${VIOLET}22`,border:`1px solid ${VIOLET}66`,marginBottom:12}}>
                 <span style={{fontSize:13}}>⬆</span>
-                <span style={{fontSize:11,color:VIOLET,fontWeight:800,letterSpacing:0.5,textTransform:'uppercase'}}>Surcharge</span>
+                <span style={{fontSize:11,color:VIOLET,fontWeight:800,letterSpacing:0.5,textTransform:'uppercase'}}>Surcharge{ex.autoOverload?` → ${ex.autoOverload.to} kg`:''}</span>
               </div>
             )}
             {!allExDone&&(
@@ -3480,9 +3496,9 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                   );
                 })()}
                 {overloadDue(ex)&&(
-                  <div title="Tu as atteint le haut de la fourchette la dernière fois — prêt à monter la charge" style={{display:'inline-flex',alignItems:'center',gap:4,padding:'4px 10px',borderRadius:999,background:`${VIOLET}22`,border:`1px solid ${VIOLET}66`,flexShrink:0}}>
+                  <div title={ex.autoOverload?`Charge montée automatiquement : ${ex.autoOverload.from} → ${ex.autoOverload.to} kg (${ex.autoOverload.last} kg la dernière fois, haut de la fourchette atteint)`:"Tu as atteint le haut de la fourchette la dernière fois — prêt à monter la charge"} style={{display:'inline-flex',alignItems:'center',gap:4,padding:'4px 10px',borderRadius:999,background:`${VIOLET}22`,border:`1px solid ${VIOLET}66`,flexShrink:0}}>
                     <span style={{fontSize:12}}>⬆</span>
-                    <span style={{fontSize:10,color:VIOLET,fontWeight:800,letterSpacing:0.5,textTransform:'uppercase'}}>Surcharge</span>
+                    <span data-testid="overload-badge" style={{fontSize:10,color:VIOLET,fontWeight:800,letterSpacing:0.5,textTransform:'uppercase'}}>Surcharge{ex.autoOverload?` → ${ex.autoOverload.to} kg`:''}</span>
                   </div>
                 )}
                 <button onClick={()=>{setShowSwapPicker(true);setSwapQuery('');}} title="Remplacer cet exercice" style={{width:34,height:34,borderRadius:11,border:'1px solid rgba(255,255,255,0.12)',background:'rgba(255,255,255,0.05)',color:T.textDim,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
@@ -20588,7 +20604,7 @@ function MainApp({authUser,onLogout,setUser,authToken}){
         {activeCoachFeedback&&showFeedbackRecap&&feedbackRecap&&<FeedbackRecapSheet recap={feedbackRecap} onClose={()=>setShowFeedbackRecap(false)}/>}
         {/* Session gardée montée (display:none) pour préserver la progression quand l'utilisateur navigue */}
         <div style={{height:'100%',overflow:'auto',display:screen==='session'?'block':'none'}}>
-          {sessionActive&&<SessionScreen key={sessionKey} workout={workout} onUpdateWorkout={setWorkout} onClose={()=>setScreen(null)} onFinish={()=>{setSessionActive(false);setFloatingRest(null);setSessionCoachFeedback(null);try{localStorage.removeItem(SESS_ACTIVE_KEY);localStorage.removeItem('pa_session_snap');}catch{}setCoachSessionTarget(null);setScreen(null);setShowCongrats(true);if(workout.tpMeta){const{programId,weekIndex,sessionIndex}=workout.tpMeta;apiCall('/api/training-programs/'+programId+'/progress',{method:'POST',body:{weekIndex,sessionIndex}}).catch(()=>{});}}} onImportPrograms={updateOwnProgram} onSaveSession={saveSession} history={coachSessionTarget?coachSessionTarget.history:history} firstName={coachSessionTarget?coachSessionTarget.athleteName:profile.firstName} targets={coachSessionTarget?{}:exerciseTargets} importedPrograms={importedPrograms} onRestUpdate={setFloatingRest} coachFeedback={coachSessionTarget?null:sessionFeedbackBanner}/>}
+          {sessionActive&&<SessionScreen key={sessionKey} autoOverload={!(profile&&profile.coachId)} workout={workout} onUpdateWorkout={setWorkout} onClose={()=>setScreen(null)} onFinish={()=>{setSessionActive(false);setFloatingRest(null);setSessionCoachFeedback(null);try{localStorage.removeItem(SESS_ACTIVE_KEY);localStorage.removeItem('pa_session_snap');}catch{}setCoachSessionTarget(null);setScreen(null);setShowCongrats(true);if(workout.tpMeta){const{programId,weekIndex,sessionIndex}=workout.tpMeta;apiCall('/api/training-programs/'+programId+'/progress',{method:'POST',body:{weekIndex,sessionIndex}}).catch(()=>{});}}} onImportPrograms={updateOwnProgram} onSaveSession={saveSession} history={coachSessionTarget?coachSessionTarget.history:history} firstName={coachSessionTarget?coachSessionTarget.athleteName:profile.firstName} targets={coachSessionTarget?{}:exerciseTargets} importedPrograms={importedPrograms} onRestUpdate={setFloatingRest} coachFeedback={coachSessionTarget?null:sessionFeedbackBanner}/>}
         </div>
         {screen==='editor'&&(
           <div style={{height:'100%',overflow:'auto'}}>
