@@ -27,10 +27,12 @@ before(async () => {
 });
 after(async () => { if (browser) await browser.close(); if (srv) await srv.stop(); });
 
-async function home(theme) {
+// theme = nom de thème imposé, ou null = AUCUN choix de l'utilisateur (c'est le défaut de l'app qui s'applique).
+async function home(theme, day = DAYD) {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  await c.clock.install({ time: new Date(DAYD + 'T10:00:00') });
-  await c.addInitScript(t => { try { localStorage.setItem('prime-theme', t); } catch {} }, theme);
+  await c.clock.install({ time: new Date(day + 'T10:00:00') });
+  // Ce script s'exécute APRÈS celui de browser.js (qui pose « dark » par défaut pour rendre la suite indépendante de la date).
+  await c.addInitScript(t => { try { if (t) localStorage.setItem('prime-theme', t); else localStorage.removeItem('prime-theme'); } catch {} }, theme);
   const pg = await c.newPage(); pg.setDefaultTimeout(8000);
   await pg.goto(srv.baseUrl + '/Muscu.html');
   await pg.fill('input[type=email]', 'tn@test.local'); await pg.fill('input[type=password]', PW); await pg.keyboard.press('Enter'); await pg.waitForTimeout(3500);
@@ -39,21 +41,41 @@ async function home(theme) {
   await pg.waitForTimeout(800);
   return pg;
 }
+const brand = pg => pg.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--brand').trim());
 
-test('thème Noël : décor, vœux, repères 24/25 déc., couleur de marque rouge', async () => {
+test('thème Noël choisi : décor, Père Noël, vœux, repères 24/25 déc., couleur de marque rouge', async () => {
   const pg = await home('noel');
   assert.equal(await pg.locator('[data-testid="xmas-decor"]').count(), 1);
   assert.equal(await pg.locator('[data-testid="xmas-decor"] .xmas-flake').count(), 24);
+  assert.equal(await pg.locator('[data-testid="xmas-santa"]').count(), 1, 'le Père Noël est là');
   assert.match(await pg.locator('body').innerText(), /JOYEUSES FÊTES/i);
+  assert.match(await pg.locator('body').innerText(), /🎅/);
   assert.equal(await pg.locator('[data-testid="xmas-day"]').count(), 2, '24 et 25 décembre repérés');
-  assert.equal(await pg.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--brand').trim()), '#E2474C');
-  // Le décor ne doit jamais intercepter un tap.
+  assert.equal(await brand(pg), '#E2474C');
+  // Le décor (flocons, guirlande, traîneau) ne doit jamais intercepter un tap.
   assert.equal(await pg.locator('[data-testid="xmas-decor"]').evaluate(e => getComputedStyle(e).pointerEvents), 'none');
 });
 
-test('thème par défaut : aucun décor de Noël', async () => {
-  const pg = await home('dark');
+test('SANS choix de thème, pendant les fêtes (24 déc.) : Noël par défaut', async () => {
+  const pg = await home(null, '2026-12-24');
+  assert.equal(await pg.locator('[data-testid="xmas-decor"]').count(), 1);
+  assert.equal(await brand(pg), '#E2474C');
+  assert.match(await pg.locator('body').innerText(), /JOYEUSES FÊTES/i);
+});
+
+test('SANS choix de thème, début et fin de fenêtre inclus (20 déc., 2 janv.) : Noël ; hors fenêtre (19 déc., 3 janv.) : thème habituel', async () => {
+  for (const d of ['2026-12-20', '2027-01-02']) assert.equal(await (await home(null, d)).locator('[data-testid="xmas-decor"]').count(), 1, d);
+  for (const d of ['2026-12-19', '2027-01-03', '2026-06-15']) {
+    const pg = await home(null, d);
+    assert.equal(await pg.locator('[data-testid="xmas-decor"]').count(), 0, d);
+    assert.equal(await brand(pg), '#BFA060', d);
+  }
+});
+
+test('un thème CHOISI par l\'utilisateur est respecté même pendant les fêtes', async () => {
+  const pg = await home('dark', '2026-12-24');
   assert.equal(await pg.locator('[data-testid="xmas-decor"]').count(), 0);
   assert.equal(await pg.locator('[data-testid="xmas-day"]').count(), 0);
   assert.doesNotMatch(await pg.locator('body').innerText(), /JOYEUSES FÊTES/i);
+  assert.equal(await brand(pg), '#BFA060');
 });

@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <meta name="apple-mobile-web-app-title" content="Prime Athl"/>
 <meta name="theme-color" content="#06060a"/>
-<script>try{if(localStorage.getItem('prime-theme')==='noel'){var _n=document.documentElement.style;_n.setProperty('--brand','#E2474C');_n.setProperty('--brand-bright','#FF7B7F');_n.setProperty('--brand-rgb','226,71,76');_n.setProperty('--brand2','#D9A93F');}}catch(e){}</script>
+<script>try{var _s=localStorage.getItem('prime-theme'),_d=new Date(),_m=_d.getMonth(),_j=_d.getDate();if(_s==='noel'||(!_s&&((_m===11&&_j>=20)||(_m===0&&_j<=2)))){var _n=document.documentElement.style;_n.setProperty('--brand','#E2474C');_n.setProperty('--brand-bright','#FF7B7F');_n.setProperty('--brand-rgb','226,71,76');_n.setProperty('--brand2','#D9A93F');}}catch(e){}</script>
 <script>try{if(localStorage.getItem('prime-theme')==='gta6'){var _r=document.documentElement.style;_r.setProperty('--brand','#FF4FB8');_r.setProperty('--brand-bright','#FF8AD2');_r.setProperty('--brand-rgb','255,79,184');_r.setProperty('--brand2','#FF8A3D');}}catch(e){}</script>
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"/>
@@ -224,8 +224,13 @@ function setAppTheme(name){
   try{const m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',T.bg);}catch(e){}
   if(typeof _themeUpdate==='function')_themeUpdate(n=>n+1);
 }
-let T={...(THEMES[localStorage.getItem('prime-theme')]||THEMES.dark)};
+// Thème par défaut : Noël du 20 décembre au 2 janvier, « dark » le reste de l'année. Un thème CHOISI par
+// l'utilisateur (sélecteur de thèmes) est toujours respecté — seul l'absence de choix déclenche le défaut festif.
+function xmasWindow(d=new Date()){const m=d.getMonth(),j=d.getDate();return(m===11&&j>=20)||(m===0&&j<=2);}
+function currentThemeName(){let s=null;try{s=localStorage.getItem('prime-theme');}catch(e){}return s||(xmasWindow()?'noel':'dark');}
+let T={...(THEMES[currentThemeName()]||THEMES.dark)};
 applyBrandVars();
+try{if(document.body)document.body.style.background=T.bg;}catch(e){}
 
 // ── Exercise images (free-exercise-db on GitHub) ────────────
 const EXERCISE_IMG_BASE='https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises';
@@ -8565,9 +8570,9 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
       {/* Header */}
       <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',marginBottom:14}}>
         <div style={{flex:1,minWidth:0}}>
-          <div style={{fontSize:11,color:T.textDim,fontWeight:600,letterSpacing:0.4,textTransform:'uppercase'}}>{(()=>{if(localStorage.getItem('prime-theme')==='noel')return 'Joyeuses fêtes';const h=new Date().getHours();return h<18?'Bonjour':'Bonsoir';})()}</div>
+          <div style={{fontSize:11,color:T.textDim,fontWeight:600,letterSpacing:0.4,textTransform:'uppercase'}}>{(()=>{if(currentThemeName()==='noel')return 'Joyeuses fêtes';const h=new Date().getHours();return h<18?'Bonjour':'Bonsoir';})()}</div>
           <div style={{fontSize:28,fontWeight:700,letterSpacing:-0.5,marginTop:2,lineHeight:1.1}}>
-            <HoloText>{profile&&profile.firstName?profile.firstName:'Athlète'}</HoloText> {localStorage.getItem('prime-theme')==='noel'?'🎄':'👋'}
+            <HoloText>{profile&&profile.firstName?profile.firstName:'Athlète'}</HoloText> {currentThemeName()==='noel'?'🎅':'👋'}
           </div>
         </div>
         <div style={{display:'flex',gap:6,alignItems:'center',flexShrink:0}}>
@@ -8732,7 +8737,7 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
                   onTouchEnd={()=>{if(!dragActive.current)clearTimeout(longPressTimer.current);}}
                   style={{aspectRatio:'1',borderRadius:10,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',cursor:canSelect?'pointer':'default',background:bg,border,transition:'background 0.15s,border 0.15s',userSelect:'none',WebkitUserSelect:'none'}}>
                   <span style={{fontSize:12,fontWeight:600,color,opacity:isDragSrc?0.5:1}}>{d}</span>
-                  {localStorage.getItem('prime-theme')==='noel'&&(dateStr.endsWith('-12-24')||dateStr.endsWith('-12-25'))&&<span data-testid="xmas-day" style={{fontSize:9,lineHeight:1,marginTop:1}}>{dateStr.endsWith('-12-24')?'🎁':'🎄'}</span>}
+                  {currentThemeName()==='noel'&&(dateStr.endsWith('-12-24')||dateStr.endsWith('-12-25'))&&<span data-testid="xmas-day" style={{fontSize:9,lineHeight:1,marginTop:1}}>{dateStr.endsWith('-12-24')?'🎁':'🎄'}</span>}
                   <div style={{display:'flex',gap:2,marginTop:1}}>
                     {(hasWorkout||isDone)&&<div style={{width:4,height:4,borderRadius:2,background:isDone?(isDeloadDay?DELOAD_CAL:'#2CC4A0'):(movedHere?'#9090c4':T.brand)}}/>}
                     {hasPlanned&&<div style={{width:4,height:4,borderRadius:2,background:'#5A8AE0'}}/>}
@@ -19478,13 +19483,35 @@ function ChristmasDecor(){
       <style>{`
         @keyframes xmasFall{0%{transform:translate3d(0,-6vh,0)}100%{transform:translate3d(var(--dx),108vh,0)}}
         @keyframes xmasTwinkle{0%,100%{opacity:1}50%{opacity:.45}}
-        @media (prefers-reduced-motion:reduce){.xmas-flake{display:none}.xmas-bulb{animation:none!important}}
+        @keyframes xmasSleigh{0%{transform:translate3d(110vw,0,0)}16%{transform:translate3d(-170px,0,0)}100%{transform:translate3d(-170px,0,0)}}
+        @keyframes xmasBob{0%,100%{transform:translateY(0) rotate(-1.5deg)}50%{transform:translateY(-6px) rotate(1.5deg)}}
+        @media (prefers-reduced-motion:reduce){.xmas-flake,.xmas-santa{display:none}.xmas-bulb{animation:none!important}}
       `}</style>
       <div style={{position:'absolute',top:0,left:0,right:0,height:16,paddingTop:'env(safe-area-inset-top)',display:'flex',justifyContent:'space-around',alignItems:'flex-start'}}>
         <div style={{position:'absolute',top:0,left:0,right:0,height:6,background:'linear-gradient(180deg,rgba(0,0,0,0.55),transparent)'}}/>
         {Array.from({length:16},(_,i)=>(
           <span key={i} className="xmas-bulb" style={{width:7,height:10,marginTop:i%2?3:0,borderRadius:'50% 50% 55% 55%',background:bulbs[i%bulbs.length],boxShadow:`0 0 8px ${bulbs[i%bulbs.length]}`,animation:`xmasTwinkle ${2+(i%3)*0.7}s ease-in-out ${(i%5)*0.3}s infinite`}}/>
         ))}
+      </div>
+      <div className="xmas-santa" data-testid="xmas-santa" style={{position:'absolute',top:'calc(52px + env(safe-area-inset-top))',left:0,width:150,height:62,animation:'xmasSleigh 44s linear 2.5s infinite',willChange:'transform',transform:'translate3d(110vw,0,0)'}}>
+        <div style={{animation:'xmasBob 1.6s ease-in-out infinite'}}>
+          <svg viewBox="0 0 150 62" width="150" height="62" role="img" aria-label="Le Père Noël dans son traîneau">
+            <g stroke="#6b3b1d" strokeWidth="1.2" fill="none"><path d="M10 31 H62"/><path d="M62 31 H78"/></g>
+            <g fill="#8a5a2b"><ellipse cx="14" cy="26" rx="9" ry="5.5"/><circle cx="7" cy="19" r="4"/><path d="M5 15 l-3 -7 m3 7 l1 -8 M9 15 l3 -6 m-3 6 l-1 -8" stroke="#8a5a2b" strokeWidth="1.6" fill="none"/><rect x="8" y="30" width="2" height="11"/><rect x="17" y="30" width="2" height="11"/></g>
+            <circle cx="3.6" cy="19" r="2" fill="#E2474C"/>
+            <g fill="#8a5a2b"><ellipse cx="45" cy="26" rx="9" ry="5.5"/><circle cx="38" cy="19" r="4"/><path d="M36 15 l-3 -7 m3 7 l1 -8 M40 15 l3 -6 m-3 6 l-1 -8" stroke="#8a5a2b" strokeWidth="1.6" fill="none"/><rect x="39" y="30" width="2" height="11"/><rect x="48" y="30" width="2" height="11"/></g>
+            <path d="M80 36 h50 q8 0 8 -8 v-4 h-8 v4 h-50z" fill="#C0282D"/>
+            <path d="M74 46 q0 6 8 6 h52 q8 0 8 -6" stroke="#D9A93F" strokeWidth="3" fill="none" strokeLinecap="round"/>
+            <path d="M84 36 v10 M120 36 v10" stroke="#D9A93F" strokeWidth="2"/>
+            <circle cx="104" cy="22" r="8.5" fill="#f3cfa6"/>
+            <path d="M95.5 24 q8.5 14 17 0 q-8.5 3 -17 0z" fill="#fff"/>
+            <path d="M94.5 19 q9.5 -16 19 0 z" fill="#E2474C"/>
+            <rect x="93" y="17.5" width="22" height="4.5" rx="2.2" fill="#fff"/>
+            <circle cx="114.5" cy="9" r="3.2" fill="#fff"/>
+            <circle cx="101" cy="22" r="1" fill="#2b1a10"/><circle cx="107" cy="22" r="1" fill="#2b1a10"/>
+            <rect x="108" y="26" width="16" height="12" rx="3" fill="#43D99A"/><path d="M108 32 h16 M116 26 v12" stroke="#E3B74A" strokeWidth="1.5"/>
+          </svg>
+        </div>
       </div>
       {flakes.map((f,i)=>(
         <span key={i} className="xmas-flake" style={{position:'absolute',top:0,left:f.left+'%',width:f.size,height:f.size,borderRadius:'50%',background:'#fff',opacity:f.op,'--dx':f.drift+'px',animation:`xmasFall ${f.dur}s linear ${f.delay}s infinite`,willChange:'transform'}}/>
@@ -19494,7 +19521,7 @@ function ChristmasDecor(){
 }
 
 function ThemePicker(){
-  const[cur,setCur]=React.useState(localStorage.getItem('prime-theme')||'dark');
+  const[cur,setCur]=React.useState(currentThemeName());
   const swatches=[
     {name:'dark',  c1:'#0a0a0e',c2:'#BFA060',label:'Dark Prime'},
     {name:'luxe',  c1:'#0c0c10',c2:'#9090c4',label:'Luxe Gris'},
@@ -21013,7 +21040,7 @@ function MainApp({authUser,onLogout,setUser,authToken}){
   );
 
   if(isMobile){
-    return <div style={{minHeight:'100vh',background:T.radial,color:T.text}}>{localStorage.getItem('prime-theme')==='noel'&&<ChristmasDecor/>}{inner}</div>;
+    return <div style={{minHeight:'100vh',background:T.radial,color:T.text}}>{currentThemeName()==='noel'&&<ChristmasDecor/>}{inner}</div>;
   }
 
   return(
