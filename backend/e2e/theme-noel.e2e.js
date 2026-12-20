@@ -63,9 +63,9 @@ test('SANS choix de thème, pendant les fêtes (24 déc.) : Noël par défaut', 
   assert.match(await pg.locator('body').innerText(), /JOYEUSES FÊTES/i);
 });
 
-test('SANS choix de thème, début et fin de fenêtre inclus (20 déc., 2 janv.) : Noël ; hors fenêtre (19 déc., 3 janv.) : thème habituel', async () => {
-  for (const d of ['2026-12-20', '2027-01-02']) assert.equal(await (await home(null, d)).locator('[data-testid="xmas-decor"]').count(), 1, d);
-  for (const d of ['2026-12-19', '2027-01-03', '2026-06-15']) {
+test('SANS choix de thème, bornes incluses (20 et 26 déc.) : Noël ; hors fenêtre (19 déc., 27 déc., 2 janv., juin) : thème habituel', async () => {
+  for (const d of ['2026-12-20', '2026-12-26']) assert.equal(await (await home(null, d)).locator('[data-testid="xmas-decor"]').count(), 1, d);
+  for (const d of ['2026-12-19', '2026-12-27', '2027-01-02', '2026-06-15']) {
     const pg = await home(null, d);
     assert.equal(await pg.locator('[data-testid="xmas-decor"]').count(), 0, d);
     assert.equal(await brand(pg), '#BFA060', d);
