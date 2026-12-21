@@ -62,6 +62,22 @@ test('sans coach : la charge passe directement à 35 kg (34 kg la dernière fois
   const kg = await pg.locator('input:visible').nth(0).inputValue();
   assert.equal(kg, '35', 'charge de la série en cours mise à jour');
   if (process.env.SHOT_DIR) await pg.screenshot({ path: `${process.env.SHOT_DIR}/auto-overload.png` });
+  // En-tête de l'exercice : le titre (long, sur plusieurs lignes) ne doit JAMAIS passer sous le badge « Surcharge → 35 kg »,
+  // le bouton de remplacement ou le chrono de repos — y compris une fois la 1re série validée (chrono affiché).
+  const overlaps = () => pg.evaluate(() => {
+    const title = [...document.querySelectorAll('div')].find(d => d.children.length === 0 && d.textContent === 'Développé militaire haltères');
+    const range = document.createRange(); range.selectNodeContents(title);
+    const lines = [...range.getClientRects()];
+    const others = [document.querySelector('[data-testid="overload-badge"]').parentElement, ...[...document.querySelectorAll('button')].filter(b => /Passer le repos|Remplacer cet exercice/.test(b.title || ''))];
+    const hit = (a, b) => !(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5);
+    return others.flatMap(o => { const r = o.getBoundingClientRect(); return lines.filter(l => hit(l, r)).map(() => o.title || o.textContent.slice(0, 20)); });
+  });
+  assert.deepEqual(await overlaps(), [], 'titre et badge/boutons ne se chevauchent pas');
+  await pg.evaluate(() => { const ok = [...document.querySelectorAll('button')].find(b => !b.innerText.trim() && b.querySelector('svg') && /gradient/.test(b.style.background) && b.getBoundingClientRect().width > 30 && b.getBoundingClientRect().height > 30); if (ok) ok.click(); });
+  await pg.waitForTimeout(900);
+  assert.ok(await pg.locator('button[title="Passer le repos"]').count(), 'le chrono de repos est affiché');
+  assert.deepEqual(await overlaps(), [], 'toujours aucun chevauchement avec le chrono affiché');
+  if (process.env.SHOT_DIR) await pg.screenshot({ path: `${process.env.SHOT_DIR}/auto-overload-chrono.png` });
   // Rowing (12 / 12 / 11 reps, haut = 15) : pas de surcharge → charge du programme inchangée (25 kg).
   assert.equal(await pg.getByText('Surcharge →', { exact: false }).count(), 1, 'une seule surcharge appliquée (développé militaire)');
 });
