@@ -6,8 +6,8 @@
 // pointer vers un Chromium local.
 import { chromium } from 'playwright-core';
 
-// L'app est en thème « Noël » PAR DÉFAUT du 20 déc. au 2 janv. (sauf choix explicite de l'utilisateur) : pour que la
-// suite e2e ne dépende pas de la date d'exécution, chaque contexte démarre en thème « dark » explicite. Un test qui
+// L'app est en thème « Noël » du 20 au 26 déc. pour tout le monde (sauf refus explicite pendant les fêtes) : pour que la
+// suite e2e ne dépende pas de la date d'exécution, chaque contexte démarre en thème « dark » avec refus de Noël enregistré. Un test qui
 // veut un autre thème (ex. theme-noel.e2e.js) l'impose lui-même avec addInitScript, qui s'exécute APRÈS celui-ci.
 export async function launchBrowser() {
   const exe = process.env.E2E_CHROMIUM;
@@ -18,7 +18,7 @@ export async function launchBrowser() {
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (opts) => {
     const ctx = await newContext(opts);
-    await ctx.addInitScript(() => { try { if (!localStorage.getItem('prime-theme')) localStorage.setItem('prime-theme', 'dark'); } catch {} });
+    await ctx.addInitScript(() => { try { if (!localStorage.getItem('prime-theme')) { localStorage.setItem('prime-theme', 'dark'); localStorage.setItem('prime-xmas-off', String(new Date().getFullYear())); } } catch {} });
     return ctx;
   };
   return browser;

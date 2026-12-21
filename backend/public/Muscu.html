@@ -9,8 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <meta name="apple-mobile-web-app-title" content="Prime Athl"/>
 <meta name="theme-color" content="#06060a"/>
-<script>try{var _s=localStorage.getItem('prime-theme'),_d=new Date(),_m=_d.getMonth(),_j=_d.getDate();if(_s==='noel'||(!_s&&(_m===11&&_j>=20&&_j<=26))){var _n=document.documentElement.style;_n.setProperty('--brand','#E2474C');_n.setProperty('--brand-bright','#FF7B7F');_n.setProperty('--brand-rgb','226,71,76');_n.setProperty('--brand2','#D9A93F');}}catch(e){}</script>
-<script>try{if(localStorage.getItem('prime-theme')==='gta6'){var _r=document.documentElement.style;_r.setProperty('--brand','#FF4FB8');_r.setProperty('--brand-bright','#FF8AD2');_r.setProperty('--brand-rgb','255,79,184');_r.setProperty('--brand2','#FF8A3D');}}catch(e){}</script>
+<script>try{var _s=localStorage.getItem('prime-theme'),_o=localStorage.getItem('prime-xmas-off'),_d=new Date(),_w=_d.getMonth()===11&&_d.getDate()>=20&&_d.getDate()<=26,_t=(_w&&_o!==String(_d.getFullYear()))?'noel':(_s||'dark'),_r=document.documentElement.style;if(_t==='noel'){_r.setProperty('--brand','#E2474C');_r.setProperty('--brand-bright','#FF7B7F');_r.setProperty('--brand-rgb','226,71,76');_r.setProperty('--brand2','#D9A93F');}else if(_t==='gta6'){_r.setProperty('--brand','#FF4FB8');_r.setProperty('--brand-bright','#FF8AD2');_r.setProperty('--brand-rgb','255,79,184');_r.setProperty('--brand2','#FF8A3D');}}catch(e){}</script>
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"/>
 <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png"/>
@@ -219,15 +218,17 @@ function applyBrandVars(){
 function setAppTheme(name){
   Object.assign(T,THEMES[name]);
   localStorage.setItem('prime-theme',name);
+  try{if(name==='noel')localStorage.removeItem('prime-xmas-off');else localStorage.setItem('prime-xmas-off',String(new Date().getFullYear()));}catch(e){}
   document.body.style.background=T.bg;
   applyBrandVars();
   try{const m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',T.bg);}catch(e){}
   if(typeof _themeUpdate==='function')_themeUpdate(n=>n+1);
 }
-// Thème par défaut : Noël du 20 au 26 décembre inclus (retour automatique au thème habituel le 27), « dark » le reste de l'année. Un thème CHOISI par
-// l'utilisateur (sélecteur de thèmes) est toujours respecté — seul l'absence de choix déclenche le défaut festif.
+// Noël du 20 au 26 décembre inclus : le thème festif s'affiche DIRECTEMENT pour tout le monde, sans rien sélectionner
+// (le thème enregistré n'est pas touché : on le retrouve tel quel le 27). Seul un choix FAIT PENDANT les fêtes dans le
+// sélecteur de thèmes (drapeau « prime-xmas-off » = année en cours) le remplace ; hors fêtes, le thème choisi s'applique.
 function xmasWindow(d=new Date()){const m=d.getMonth(),j=d.getDate();return m===11&&j>=20&&j<=26;}
-function currentThemeName(){let s=null;try{s=localStorage.getItem('prime-theme');}catch(e){}return s||(xmasWindow()?'noel':'dark');}
+function currentThemeName(){let s=null,o=null;try{s=localStorage.getItem('prime-theme');o=localStorage.getItem('prime-xmas-off');}catch(e){}if(xmasWindow()&&o!==String(new Date().getFullYear()))return 'noel';return s||'dark';}
 let T={...(THEMES[currentThemeName()]||THEMES.dark)};
 applyBrandVars();
 try{if(document.body)document.body.style.background=T.bg;}catch(e){}
