@@ -18,7 +18,7 @@ import webpush from 'web-push';
 import { v2 as cloudinary } from 'cloudinary';
 import multer from 'multer';
 import XLSX from 'xlsx';
-import { dueAccessReminders, accessReminderPayload, isAccessExpiredFor } from './access-reminders.js';
+import { dueAccessReminders, accessReminderPayload, isAccessExpiredFor, dueCoachAccessAlerts, coachAccessAlertPayload } from './access-reminders.js';
 import { zonedParts, shouldSendMotivation, MOTIVATION_TZ, MOTIVATION_HOUR } from './motivation.js';
 import { feedbackStats, pendingFeedbackSessions } from './athlete-activity.js';
 import { universeOverride, applyUniverseChange, cleanUniverseAccess } from './universe-access.js';
@@ -668,6 +668,17 @@ function sendAccessReminders() {
     u.accessReminded = { ...(u.accessReminded || {}), [r.palier]: r.expiresAt };
   }
   if (due.length) console.log(`[access] ${due.length} rappel(s) d'expiration d'accès envoyé(s)`);
+  // Alerte au COACH (J-7, J-3, J-1, jour J), une notification groupée par coach.
+  const byCoach = dueCoachAccessAlerts(DATA.users);
+  for (const [coachId, items] of Object.entries(byCoach)) {
+    if (!DATA.users[coachId]) continue;
+    const nameOf = id => { const a = DATA.users[id]; return a && (a.firstName || a.name || '').trim(); };
+    pushToUser(coachId, coachAccessAlertPayload(items, nameOf));
+    for (const it of items) {
+      const a = DATA.users[it.userId];
+      a.coachAccessAlerted = { ...(a.coachAccessAlerted || {}), [it.palier]: it.expiresAt };
+    }
+  }
 }
 
 // ── Helpers ─────────────────────────────────────────
