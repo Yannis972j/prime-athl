@@ -14696,6 +14696,7 @@ function AthleteAccessCard({athlete,onSave}){
   const daysLeft=expValid?Math.ceil((exp.getTime()-now)/86400000):null;
   const expired=expValid&&exp.getTime()<=now;
   const[days,setDays]=React.useState('');
+  const[showAlerts,setShowAlerts]=React.useState(false);
   const[saving,setSaving]=React.useState(false);
   const run=async(val)=>{if(saving)return;setSaving(true);try{await onSave(val);}finally{setSaving(false);setDays('');}};
   const fmt=expValid?exp.toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'}):'';
@@ -14727,7 +14728,16 @@ function AthleteAccessCard({athlete,onSave}){
         <div style={{width:8,height:8,borderRadius:'50%',background:st.dot,boxShadow:`0 0 8px ${st.dot}`,flexShrink:0}}/>
         <div style={{fontSize:12,color:st.c,fontWeight:600,lineHeight:1.4}}>{st.txt}</div>
       </div>
-      <div style={{fontSize:10,color:T.textFaint,marginTop:8,lineHeight:1.5}}>Rappels automatiques à l'athlète à J-3, J-2 et J-1. « ∞ » = illimité (aucun rappel, aucun blocage).</div>
+      <div style={{marginTop:6}} data-testid="access-alerts">
+        <button onClick={()=>setShowAlerts(v=>!v)} data-testid="access-alerts-toggle" style={{background:'none',border:'none',padding:'6px 0',color:T.textFaint,fontSize:11,fontWeight:600,cursor:'pointer',display:'flex',alignItems:'center',gap:6,width:'100%'}}>
+          <span>🔔 Alertes d'expiration</span><span style={{marginLeft:'auto',fontSize:9}}>{showAlerts?'▲':'▼'}</span>
+        </button>
+        {showAlerts&&<div style={{fontSize:11,color:T.textFaint,lineHeight:1.7}}>
+          <div>Athlète : J-3 · J-2 · J-1</div>
+          <div>Toi : J-7 · J-3 · J-1 · jour J</div>
+          <div>« ∞ » = illimité, aucune alerte.</div>
+        </div>}
+      </div>
     </div>
   );
 }
