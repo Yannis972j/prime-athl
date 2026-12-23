@@ -14727,7 +14727,17 @@ function AthleteAccessCard({athlete,onSave}){
         <div style={{width:8,height:8,borderRadius:'50%',background:st.dot,boxShadow:`0 0 8px ${st.dot}`,flexShrink:0}}/>
         <div style={{fontSize:12,color:st.c,fontWeight:600,lineHeight:1.4}}>{st.txt}</div>
       </div>
-      <div style={{fontSize:10,color:T.textFaint,marginTop:8,lineHeight:1.5}}>Rappels automatiques à l'athlète à J-3, J-2 et J-1. Toi, tu es alerté à J-7, J-3, J-1 et le jour de l'expiration. « ∞ » = illimité (aucun rappel, aucun blocage).</div>
+      <div style={{marginTop:10,display:'flex',flexDirection:'column',gap:7}} data-testid="access-alerts">
+        {[['🔔 Athlète prévenu',['J-3','J-2','J-1']],['📣 Toi (coach)',['J-7','J-3','J-1','Jour J']]].map(([lbl,ps])=>(
+          <div key={lbl} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,padding:'8px 10px',borderRadius:10,background:'rgba(255,255,255,0.03)',border:'1px solid rgba(255,255,255,0.07)'}}>
+            <span style={{fontSize:11,fontWeight:700,color:T.textDim,whiteSpace:'nowrap'}}>{lbl}</span>
+            <span style={{display:'flex',gap:4,flexWrap:'wrap',justifyContent:'flex-end'}}>
+              {ps.map(x=><span key={x} style={{fontSize:10,fontWeight:800,padding:'3px 7px',borderRadius:6,background:'rgba(var(--brand-rgb),0.14)',color:'#D6BE86',whiteSpace:'nowrap'}}>{x}</span>)}
+            </span>
+          </div>
+        ))}
+        <div style={{fontSize:10,color:T.textFaint,lineHeight:1.5}}>« ∞ » = illimité (aucune alerte, aucun blocage).</div>
+      </div>
     </div>
   );
 }
