@@ -202,7 +202,7 @@ const FRONTEND_CANDIDATES = [
 const FRONTEND         = FRONTEND_CANDIDATES.find(p => fs.existsSync(p)) || FRONTEND_CANDIDATES[0];
 
 // ── DB en mémoire : Postgres = source de vérité, fichier local = cache de secours ──
-const DEFAULT_DB = { broadcasts: {}, users: {}, programs: {}, sessions: {}, invites: {}, nutritionPrograms: {}, nutritionLogs: {}, weightLogs: {}, messages: {}, messageReads: {}, progressPhotos: {}, pushSubscriptions: {}, savedPrograms: {}, premiumCodes: {}, freeFoodLogs: {}, customFoods: {}, sessionLibrary: {}, myLibrary: {}, plannedSessions: {}, pendingSessions: {}, trainingPrograms: {}, userPurchasedPrograms: {}, scheduleMoves: {}, sharedSessions: {}, scheduledPrograms: {}, feedbackDrafts: {} };
+const DEFAULT_DB = { broadcasts: {}, users: {}, programs: {}, sessions: {}, invites: {}, nutritionPrograms: {}, nutritionLogs: {}, weightLogs: {}, messages: {}, messageReads: {}, progressPhotos: {}, pushSubscriptions: {}, savedPrograms: {}, premiumCodes: {}, freeFoodLogs: {}, customFoods: {}, sessionLibrary: {}, myLibrary: {}, plannedSessions: {}, pendingSessions: {}, trainingPrograms: {}, userPurchasedPrograms: {}, scheduleMoves: {}, sharedSessions: {}, scheduledPrograms: {}, feedbackDrafts: {}, exerciseVideos: {} };
 
 // Reconstruit un objet DATA complet à partir d'un backup, en dérivant la liste des clés
 // de DEFAULT_DB (source unique de vérité) plutôt que de les recopier à la main à chaque
@@ -3732,6 +3732,39 @@ app.post('/api/upload', authRequired, uploadMedia.single('file'), async (req, re
   if (req.file.buffer.length > 500 * 1024) return res.status(400).json({ error: 'upload_failed', detail: 'Configure Cloudinary pour les photos > 500KB.' });
   const b64 = req.file.buffer.toString('base64');
   res.json({ url: `data:${req.file.mimetype};base64,${b64}`, isVideo: false });
+});
+
+// ── Vidéos de démonstration des exercices ────────────────────────────────────────────────────
+// DATA.exerciseVideos[coachId][normExName] = { name, url, updatedAt }. Le coach les ajoute (fichier envoyé
+// via /api/upload → Cloudinary), ses athlètes les voient pendant la séance. Un athlète sans coach
+// (ou dont le coach n'en a pas) retombe sur celles du coach principal.
+const mainCoachId = () => Object.values(DATA.users).find(u => u.email === MAIN_COACH_EMAIL)?.id || null;
+const exVideoKey = s => normExName(String(s || '').replace(/\([^)]*\)/g, ' ')) || normExName(s);
+const isHttpsUrl = v => { try { return new URL(String(v)).protocol === 'https:'; } catch { return false; } };
+app.get('/api/exercise-videos', authRequired, (req, res) => {
+  const me = DATA.users[req.user.id];
+  const own = me?.role === 'coach' ? me.id : me?.coachId;
+  const main = mainCoachId();
+  const merged = { ...(main && main !== own ? (DATA.exerciseVideos[main] || {}) : {}), ...(own ? (DATA.exerciseVideos[own] || {}) : {}) };
+  res.json({ videos: merged });
+});
+app.put('/api/coach/exercise-videos', authRequired, coachOnly, (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 80);
+  const url = String(req.body?.url || '').trim();
+  const key = exVideoKey(name);
+  if (!key) return res.status(400).json({ error: 'name_required' });
+  if (!isHttpsUrl(url) || url.length > 500) return res.status(400).json({ error: 'invalid_url' });
+  const mine = (DATA.exerciseVideos[req.user.id] = DATA.exerciseVideos[req.user.id] || {});
+  if (!(key in mine) && Object.keys(mine).length >= 300) return res.status(400).json({ error: 'too_many_videos' });
+  mine[key] = { name, url, updatedAt: Date.now() };
+  persist();
+  res.json({ videos: mine });
+});
+app.delete('/api/coach/exercise-videos', authRequired, coachOnly, (req, res) => {
+  const key = exVideoKey(req.body?.name || req.query?.name);
+  const mine = DATA.exerciseVideos[req.user.id] || {};
+  if (key in mine) { delete mine[key]; persist(); }
+  res.json({ videos: mine });
 });
 
 // ── Progress photos ──────────────────────────────────

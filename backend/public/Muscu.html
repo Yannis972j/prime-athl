@@ -2432,6 +2432,9 @@ function CardioDistanceCard({sets,last,name,coachGoal,onChange,onAdd,onRemove}){
 function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportPrograms,onSaveSession,history,firstName,targets={},importedPrograms,onRestUpdate,coachFeedback,autoOverload=false}){
   const SNAP_KEY='pa_session_snap';
   const[showRpe,setShowRpe]=React.useState(false);
+  const[exVideos,setExVideos]=React.useState({});   // vidéos démo du coach (clé = nom normalisé)
+  const[exVideoOpen,setExVideoOpen]=React.useState(null);
+  React.useEffect(()=>{let ok=true;apiCall('/api/exercise-videos').then(r=>{if(ok&&r&&r.videos)setExVideos(r.videos);}).catch(()=>{});return()=>{ok=false;};},[]);
   const[perfOpenFor,setPerfOpenFor]=React.useState(null); // nom d'exo dont l'historique "dernières perf" est déplié
   // Rappel du feedback coach pendant la séance (déjà vu en pop-up au démarrage) — replié par
   // défaut pour ne pas encombrer, dépliable à tout moment pour relire les consignes.
@@ -3517,6 +3520,8 @@ function SessionScreen({workout,onUpdateWorkout,onClose,onFinish,onImportProgram
                     </div>
                   );
                 })()}
+                {(()=>{const v=exVideos[normExerciseName(ex.name)];return v?(<button data-testid="exvideo-play" onClick={()=>setExVideoOpen(v)} aria-label={'Voir la démo : '+ex.name} style={{width:32,height:32,borderRadius:10,border:'1px solid rgba(var(--brand-rgb),0.35)',background:'rgba(var(--brand-rgb),0.12)',color:'#D6BE86',fontSize:13,cursor:'pointer',flexShrink:0}}>▶</button>):null;})()}
+                {exVideoOpen&&<ExerciseVideoPlayer video={exVideoOpen} onClose={()=>setExVideoOpen(null)}/>}
                 {overloadDue(ex)&&(
                   <div title={ex.autoOverload?`Charge montée automatiquement : ${ex.autoOverload.from} → ${ex.autoOverload.to} kg (${ex.autoOverload.last} kg la dernière fois, haut de la fourchette atteint)`:"Tu as atteint le haut de la fourchette la dernière fois — prêt à monter la charge"} style={{display:'inline-flex',alignItems:'center',gap:4,padding:'4px 10px',borderRadius:999,background:`${VIOLET}22`,border:`1px solid ${VIOLET}66`,flexShrink:0}}>
                     <span style={{fontSize:12}}>⬆</span>
@@ -14857,6 +14862,68 @@ function BroadcastModal({onClose}){
   );
 }
 
+// ── Vidéos démo des exercices (coach) : une vidéo par exercice, visible par ses athlètes pendant la séance ──
+function ExerciseVideoPlayer({video,onClose}){
+  return ReactDOM.createPortal(
+    <div data-testid="exvideo-player" role="dialog" aria-modal="true" onClick={onClose} style={{position:'fixed',inset:0,zIndex:9500,background:'rgba(0,0,0,0.88)',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',padding:16}}>
+      <div style={{color:'#fff',fontSize:16,fontWeight:800,marginBottom:10,textAlign:'center'}}>{video.name}</div>
+      <video src={video.url} autoPlay loop muted playsInline controls onClick={e=>e.stopPropagation()} style={{maxWidth:'100%',maxHeight:'72vh',borderRadius:14,background:'#000'}}/>
+      <button onClick={onClose} style={{marginTop:16,height:42,padding:'0 26px',borderRadius:12,border:'1px solid rgba(255,255,255,0.2)',background:'rgba(255,255,255,0.08)',color:'#fff',fontSize:14,fontWeight:700,cursor:'pointer'}}>Fermer</button>
+    </div>,document.body
+  );
+}
+function ExerciseVideosModal({onClose}){
+  const[videos,setVideos]=React.useState(null);
+  const[name,setName]=React.useState('');
+  const[busy,setBusy]=React.useState(false);
+  const[err,setErr]=React.useState('');
+  const[play,setPlay]=React.useState(null);
+  const fileRef=React.useRef(null);
+  React.useEffect(()=>{apiCall('/api/exercise-videos').then(r=>setVideos(r.videos||{})).catch(()=>setVideos({}));},[]);
+  const upload=async f=>{
+    if(!f)return;
+    if(!name.trim()){setErr("Écris d'abord le nom de l'exercice.");return;}
+    setBusy(true);setErr('');
+    try{
+      const fd=new FormData();fd.append('file',f);
+      const up=await apiCall('/api/upload',{method:'POST',body:fd});
+      if(!up||!up.url||!up.isVideo)throw new Error('Ce fichier n\'est pas une vidéo.');
+      const r=await apiCall('/api/coach/exercise-videos',{method:'PUT',body:{name:name.trim(),url:up.url}});
+      setVideos(r.videos||{});setName('');
+    }catch(e){setErr(e&&e.message&&!/^upload_failed/.test(e.message)?e.message:"Envoi impossible (vidéo ≤ 50 Mo, format mp4 / mov / webm).");}
+    finally{setBusy(false);if(fileRef.current)fileRef.current.value='';}
+  };
+  const del=async v=>{try{const r=await apiCall('/api/coach/exercise-videos?name='+encodeURIComponent(v.name),{method:'DELETE'});setVideos(r.videos||{});}catch{}};
+  const list=Object.values(videos||{}).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+  return ReactDOM.createPortal(
+    <div data-testid="exvideos-modal" role="dialog" aria-modal="true" style={{position:'fixed',inset:0,zIndex:9000,background:'rgba(0,0,0,0.7)',display:'flex',alignItems:'flex-end',justifyContent:'center'}} onClick={onClose}>
+      <div onClick={e=>e.stopPropagation()} style={{width:'100%',maxWidth:520,maxHeight:'88vh',overflowY:'auto',background:'#13131e',borderRadius:'20px 20px 0 0',border:'1px solid rgba(255,255,255,0.1)',padding:'18px 16px 26px'}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
+          <div style={{fontSize:20,fontWeight:800}}>🎬 Vidéos démo</div>
+          <button onClick={onClose} aria-label="Fermer" style={{background:'none',border:'none',color:T.textDim,fontSize:22,cursor:'pointer'}}>✕</button>
+        </div>
+        <div style={{fontSize:12,color:T.textFaint,lineHeight:1.5,marginBottom:14}}>Ajoute une vidéo courte (5 à 15 s, verticale) par exercice. Tes athlètes la voient avec le bouton ▶ pendant la séance. Écris le nom comme dans les programmes (casse et accents ignorés ; « (posture) » ignoré).</div>
+        <input data-testid="exvideo-name" value={name} onChange={e=>setName(e.target.value)} placeholder="Nom de l'exercice (ex : Élévation latérale haltères)" style={{width:'100%',boxSizing:'border-box',height:42,borderRadius:11,border:'1px solid rgba(255,255,255,0.12)',background:'rgba(0,0,0,0.25)',color:T.text,fontSize:14,padding:'0 12px',outline:'none',marginBottom:8}}/>
+        <input ref={fileRef} data-testid="exvideo-file" type="file" accept="video/*" onChange={e=>upload(e.target.files&&e.target.files[0])} style={{display:'none'}}/>
+        <button data-testid="exvideo-add" disabled={busy} onClick={()=>fileRef.current&&fileRef.current.click()} style={{width:'100%',height:44,borderRadius:12,border:'none',background:'linear-gradient(135deg,var(--brand),var(--brand2))',color:'#15110a',fontSize:14,fontWeight:800,cursor:busy?'wait':'pointer',marginBottom:6}}>{busy?'Envoi en cours…':'📹 Choisir la vidéo'}</button>
+        {err&&<div data-testid="exvideo-err" style={{fontSize:12,color:'#F0A87A',marginBottom:6}}>{err}</div>}
+        <div style={{marginTop:12,display:'flex',flexDirection:'column',gap:8}}>
+          {videos===null&&<div style={{fontSize:12,color:T.textFaint}}>Chargement…</div>}
+          {videos&&!list.length&&<div style={{fontSize:12,color:T.textFaint}}>Aucune vidéo pour l'instant.</div>}
+          {list.map(v=>(
+            <div key={v.name} data-testid="exvideo-row" style={{display:'flex',alignItems:'center',gap:10,padding:'10px 12px',borderRadius:12,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.08)'}}>
+              <button onClick={()=>setPlay(v)} aria-label={'Voir '+v.name} style={{width:36,height:36,borderRadius:10,border:'none',background:'rgba(var(--brand-rgb),0.18)',color:'#D6BE86',fontSize:14,cursor:'pointer'}}>▶</button>
+              <div style={{flex:1,minWidth:0,fontSize:13,fontWeight:700,overflow:'hidden',textOverflow:'ellipsis'}}>{v.name}</div>
+              <button onClick={()=>del(v)} aria-label={'Supprimer '+v.name} style={{background:'none',border:'none',color:T.textFaint,fontSize:16,cursor:'pointer'}}>🗑</button>
+            </div>
+          ))}
+        </div>
+      </div>
+      {play&&<ExerciseVideoPlayer video={play} onClose={()=>setPlay(null)}/>}
+    </div>,document.body
+  );
+}
+
 function CoachScreen({authToken,authUser,initialCoachView,initialProgramEditId,onConsumedInitialProgramEdit,onStartWorkout,onStartWorkoutForAthlete}){
   const[athletes,setAthletes]=React.useState([]);
   const[invites,setInvites]=React.useState([]);
@@ -15049,6 +15116,7 @@ function CoachScreen({authToken,authUser,initialCoachView,initialProgramEditId,o
   };
 
   const[showCreateAthlete,setShowCreateAthlete]=React.useState(false);
+  const[showExVideos,setShowExVideos]=React.useState(false);     // vidéos démo des exercices
   const[showBroadcast,setShowBroadcast]=React.useState(false);   // annonce groupée à tous mes athlètes
   const[createForm,setCreateForm]=React.useState({email:'',password:'',firstName:'',lastName:''});
   const[creating,setCreating]=React.useState(false);
@@ -15961,7 +16029,10 @@ function CoachScreen({authToken,authUser,initialCoachView,initialProgramEditId,o
           <button onClick={load} disabled={loading} style={{width:40,height:40,borderRadius:13,border:'1px solid rgba(255,255,255,0.1)',background:'rgba(255,255,255,0.04)',color:T.textDim,cursor:loading?'wait':'pointer',display:'flex',alignItems:'center',justifyContent:'center',opacity:loading?0.5:1}} title="Rafraîchir">
             <Icon name="refresh" size={15} stroke={T.textDim} style={{animation:loading?'holoShift 1s linear infinite':'none'}}/>
           </button>
-          <button onClick={()=>setShowBroadcast(true)} aria-label="Envoyer une annonce à tous mes athlètes" title="Annonce à tous mes athlètes" data-testid="open-broadcast" style={{width:40,height:40,borderRadius:13,border:'1px solid rgba(232,138,90,0.4)',background:'rgba(232,138,90,0.08)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',fontSize:17}}>
+                    <button onClick={()=>setShowExVideos(true)} aria-label="Vidéos démo des exercices" title="Vidéos démo" data-testid="open-exvideos" style={{width:40,height:40,borderRadius:13,border:'1px solid rgba(44,196,160,0.35)',background:'rgba(44,196,160,0.07)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',fontSize:16}}>
+            🎬
+          </button>
+<button onClick={()=>setShowBroadcast(true)} aria-label="Envoyer une annonce à tous mes athlètes" title="Annonce à tous mes athlètes" data-testid="open-broadcast" style={{width:40,height:40,borderRadius:13,border:'1px solid rgba(232,138,90,0.4)',background:'rgba(232,138,90,0.08)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',fontSize:17}}>
             📣
           </button>
           <button onClick={()=>setCoachView('calendar')} style={{width:40,height:40,borderRadius:13,border:'1px solid rgba(90,138,224,0.3)',background:'rgba(90,138,224,0.06)',color:'#5A8AE0',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}} title="Calendrier">
@@ -16262,6 +16333,7 @@ function CoachScreen({authToken,authUser,initialCoachView,initialProgramEditId,o
 
     {/* Modal création athlète */}
     {showBroadcast&&<BroadcastModal onClose={()=>setShowBroadcast(false)}/>}
+    {showExVideos&&<ExerciseVideosModal onClose={()=>setShowExVideos(false)}/>}
     {showCreateAthlete&&(
       <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.7)',zIndex:9000,display:'flex',alignItems:'center',justifyContent:'center',padding:20}} onClick={e=>{if(e.target===e.currentTarget)setShowCreateAthlete(false);}}>
         <div style={{background:'#13131e',border:'1px solid rgba(255,255,255,0.1)',borderRadius:22,padding:24,width:'100%',maxWidth:380}}>
