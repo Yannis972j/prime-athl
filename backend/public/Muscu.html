@@ -14876,6 +14876,7 @@ function ExerciseVideosModal({onClose}){
   const[videos,setVideos]=React.useState(null);
   const[name,setName]=React.useState('');
   const[busy,setBusy]=React.useState(false);
+  const[progress,setProgress]=React.useState(0);
   const[err,setErr]=React.useState('');
   const[play,setPlay]=React.useState(null);
   const fileRef=React.useRef(null);
@@ -14883,14 +14884,26 @@ function ExerciseVideosModal({onClose}){
   const upload=async f=>{
     if(!f)return;
     if(!name.trim()){setErr("Écris d'abord le nom de l'exercice.");return;}
-    setBusy(true);setErr('');
+    setBusy(true);setErr('');setProgress(0);
     try{
-      const fd=new FormData();fd.append('file',f);
-      const up=await apiCall('/api/upload',{method:'POST',body:fd});
-      if(!up||!up.url||!up.isVideo)throw new Error('Ce fichier n\'est pas une vidéo.');
+      if(f.size>100*1024*1024)throw new Error('Vidéo trop lourde ('+Math.round(f.size/1048576)+' Mo, maximum 100 Mo).');
+      // 1) signature (serveur)  2) envoi DIRECT à Cloudinary, avec progression  3) on enregistre l'URL obtenue
+      const sig=await apiCall('/api/upload-signature');
+      const up=await new Promise((resolve,reject)=>{
+        const fd=new FormData();fd.append('file',f);fd.append('api_key',sig.apiKey);fd.append('timestamp',sig.timestamp);fd.append('folder',sig.folder);fd.append('signature',sig.signature);
+        const x=new XMLHttpRequest();
+        x.open('POST','https://api.cloudinary.com/v1_1/'+sig.cloudName+'/video/upload');
+        x.upload.onprogress=e=>{if(e.lengthComputable)setProgress(Math.round(e.loaded/e.total*100));};
+        x.onerror=()=>reject(new Error('Réseau coupé pendant l\'envoi vers Cloudinary. Réessaie en Wi-Fi.'));
+        x.ontimeout=()=>reject(new Error('Envoi trop long. Réessaie en Wi-Fi.'));
+        x.onload=()=>{let j={};try{j=JSON.parse(x.responseText);}catch{}
+          if(x.status>=200&&x.status<300&&j.secure_url)resolve({url:j.secure_url});
+          else reject(new Error('Cloudinary a refusé la vidéo'+(j.error&&j.error.message?' : '+j.error.message:' (code '+x.status+')')+'.'));};
+        x.send(fd);
+      });
       const r=await apiCall('/api/coach/exercise-videos',{method:'PUT',body:{name:name.trim(),url:up.url}});
       setVideos(r.videos||{});setName('');
-    }catch(e){setErr(e&&e.message&&!/^upload_failed/.test(e.message)?e.message:"Envoi impossible (vidéo ≤ 50 Mo, format mp4 / mov / webm).");}
+    }catch(e){setErr(e&&e.data&&e.data.detail?e.data.detail:(e&&e.message?e.message:'Envoi impossible.'));}
     finally{setBusy(false);if(fileRef.current)fileRef.current.value='';}
   };
   const del=async v=>{try{const r=await apiCall('/api/coach/exercise-videos?name='+encodeURIComponent(v.name),{method:'DELETE'});setVideos(r.videos||{});}catch{}};
@@ -14905,7 +14918,7 @@ function ExerciseVideosModal({onClose}){
         <div style={{fontSize:12,color:T.textFaint,lineHeight:1.5,marginBottom:14}}>Ajoute une vidéo courte (5 à 15 s, verticale) par exercice. Tes athlètes la voient avec le bouton ▶ pendant la séance. Écris le nom comme dans les programmes (casse et accents ignorés ; « (posture) » ignoré).</div>
         <input data-testid="exvideo-name" value={name} onChange={e=>setName(e.target.value)} placeholder="Nom de l'exercice (ex : Élévation latérale haltères)" style={{width:'100%',boxSizing:'border-box',height:42,borderRadius:11,border:'1px solid rgba(255,255,255,0.12)',background:'rgba(0,0,0,0.25)',color:T.text,fontSize:14,padding:'0 12px',outline:'none',marginBottom:8}}/>
         <input ref={fileRef} data-testid="exvideo-file" type="file" accept="video/*" onChange={e=>upload(e.target.files&&e.target.files[0])} style={{display:'none'}}/>
-        <button data-testid="exvideo-add" disabled={busy} onClick={()=>fileRef.current&&fileRef.current.click()} style={{width:'100%',height:44,borderRadius:12,border:'none',background:'linear-gradient(135deg,var(--brand),var(--brand2))',color:'#15110a',fontSize:14,fontWeight:800,cursor:busy?'wait':'pointer',marginBottom:6}}>{busy?'Envoi en cours…':'📹 Choisir la vidéo'}</button>
+        <button data-testid="exvideo-add" disabled={busy} onClick={()=>fileRef.current&&fileRef.current.click()} style={{width:'100%',height:44,borderRadius:12,border:'none',background:'linear-gradient(135deg,var(--brand),var(--brand2))',color:'#15110a',fontSize:14,fontWeight:800,cursor:busy?'wait':'pointer',marginBottom:6}}>{busy?('Envoi en cours… '+(progress?progress+' %':'')):'📹 Choisir la vidéo'}</button>
         {err&&<div data-testid="exvideo-err" style={{fontSize:12,color:'#F0A87A',marginBottom:6}}>{err}</div>}
         <div style={{marginTop:12,display:'flex',flexDirection:'column',gap:8}}>
           {videos===null&&<div style={{fontSize:12,color:T.textFaint}}>Chargement…</div>}
