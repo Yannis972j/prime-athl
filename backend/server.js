@@ -820,7 +820,9 @@ app.use(helmet({
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
       imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com'],
-      connectSrc: ["'self'"],
+      connectSrc: ["'self'", 'https://api.cloudinary.com'],
+      // Sans mediaSrc, `default-src 'self'` bloquait la LECTURE des vidéos hébergées sur Cloudinary (<video src=…>).
+      mediaSrc: ["'self'", 'blob:', 'https://res.cloudinary.com'],
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
       formAction: ["'self'"],
@@ -3707,6 +3709,19 @@ app.get('/api/coach/athletes/:id/weight', authRequired, coachOnly, (req, res) =>
 // ── Upload fichier → Cloudinary (ou base64 fallback) ──
 // ALLOWED_UPLOAD_MIMES / VIDEO_MIMES et le fileFilter associé sont déclarés plus haut avec
 // uploadMedia, pour rejeter un mauvais type de fichier pendant le stream (avant tout buffering).
+// Envoi direct navigateur → Cloudinary : la vidéo ne transite plus par la mémoire du serveur (512 Mo sur l'offre
+// gratuite de Render) ni par son proxy. Le serveur ne fait que SIGNER la demande (le secret reste côté serveur).
+app.get('/api/upload-signature', authRequired, coachOnly, (req, res) => {
+  const c = cloudinary.config();
+  if (!process.env.CLOUDINARY_URL || !c.cloud_name || !c.api_key || !c.api_secret) {
+    return res.status(501).json({ error: 'cloudinary_not_configured', detail: "Cloudinary n'est pas configuré sur le serveur (variable CLOUDINARY_URL)." });
+  }
+  const timestamp = Math.round(Date.now() / 1000);
+  const folder = 'prime-athl';
+  const signature = cloudinary.utils.api_sign_request({ folder, timestamp }, c.api_secret);
+  res.json({ cloudName: c.cloud_name, apiKey: c.api_key, timestamp, folder, signature });
+});
+
 app.post('/api/upload', authRequired, uploadMedia.single('file'), async (req, res) => {
   // Un fichier au mauvais type est silencieusement écarté par fileFilter (req.file reste
   // undefined) : on ne peut plus distinguer "aucun fichier envoyé" de "type refusé" ici, mais

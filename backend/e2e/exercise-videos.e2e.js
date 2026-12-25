@@ -8,7 +8,7 @@ import { startServer, api, MAIN_COACH_EMAIL, MAIN_COACH_PASSWORD } from '../test
 let srv, browser, tok;
 const URL_VID = 'https://res.cloudinary.com/demo/video/upload/elev.mp4';
 before(async () => {
-  srv = await startServer({ PORT: '3001' });
+  srv = await startServer({ PORT: '3001', CLOUDINARY_URL: 'cloudinary://123456:topsecret@democloud' });
   tok = (await api(srv.baseUrl, 'POST', '/api/auth/login', { body: { email: MAIN_COACH_EMAIL, password: MAIN_COACH_PASSWORD } })).body.token;
   await api(srv.baseUrl, 'PUT', '/api/coach/exercise-videos', { token: tok, body: { name: 'Élévation latérale haltères', url: URL_VID } });
   browser = await launchBrowser();
@@ -34,6 +34,22 @@ test('coach : liste des vidéos ; séance : ▶ seulement sur l\'exercice qui en
   await pg.getByTestId('exvideo-file').setInputFiles({ name: 'a.mp4', mimeType: 'video/mp4', buffer: Buffer.from('x') });
   await pg.waitForTimeout(500);
   assert.match(await pg.getByTestId('exvideo-err').innerText(), /nom de l'exercice/);
+  // Envoi DIRECT à Cloudinary (simulé) : nom + fichier → la vidéo est ajoutée à la liste, sans passer par /api/upload.
+  let hitUpload = false; pg.on('request', r => { if (r.url().includes('/api/upload') && !r.url().includes('signature')) hitUpload = true; });
+  await ctx.route('https://api.cloudinary.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ secure_url: 'https://res.cloudinary.com/demo/video/upload/tirage.mp4' }) }));
+  await pg.getByTestId('exvideo-name').fill('Tirage vertical prise supination');
+  await pg.getByTestId('exvideo-file').setInputFiles({ name: 'b.mp4', mimeType: 'video/mp4', buffer: Buffer.from('x') });
+  await pg.waitForTimeout(1200);
+  assert.equal(await pg.getByTestId('exvideo-row').count(), 2, 'la vidéo envoyée est listée');
+  assert.equal(hitUpload, false, 'la vidéo ne passe plus par le serveur');
+  await shot('ev-4-apres-envoi.png');
+  // Refus de Cloudinary : message précis (pas « Failed to fetch »)
+  await ctx.unroute('https://api.cloudinary.com/**');
+  await ctx.route('https://api.cloudinary.com/**', r => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Invalid video file' } }) }));
+  await pg.getByTestId('exvideo-name').fill('Squat');
+  await pg.getByTestId('exvideo-file').setInputFiles({ name: 'c.mp4', mimeType: 'video/mp4', buffer: Buffer.from('x') });
+  await pg.waitForTimeout(1000);
+  assert.match(await pg.getByTestId('exvideo-err').innerText(), /Cloudinary a refusé la vidéo : Invalid video file/);
   await pg.keyboard.press('Escape');
   await pg.evaluate(() => { const b = document.querySelector('[data-testid="exvideos-modal"] button[aria-label="Fermer"]'); if (b) b.click(); });
   await pg.waitForTimeout(400);

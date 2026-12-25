@@ -40,3 +40,17 @@ test('suppression', async () => {
   assert.equal(d.status, 200);
   assert.deepEqual((await api(srv.baseUrl, 'GET', '/api/exercise-videos', { token: ath })).body.videos, {});
 });
+
+test('signature d\'envoi direct : 501 explicite sans Cloudinary, refusée aux athlètes', async () => {
+  const r = await api(srv.baseUrl, 'GET', '/api/upload-signature', { token: coach });
+  assert.equal(r.status, 501);
+  assert.equal(r.body.error, 'cloudinary_not_configured');
+  assert.equal((await api(srv.baseUrl, 'GET', '/api/upload-signature', { token: ath })).status, 403);
+});
+
+test('CSP : la lecture des vidéos Cloudinary et l\'envoi direct sont autorisés', async () => {
+  const res = await fetch(srv.baseUrl + '/Muscu.html');
+  const csp = res.headers.get('content-security-policy') || '';
+  assert.match(csp, /media-src[^;]*https:\/\/res\.cloudinary\.com/);
+  assert.match(csp, /connect-src[^;]*https:\/\/api\.cloudinary\.com/);
+});
