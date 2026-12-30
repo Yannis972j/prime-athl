@@ -2284,6 +2284,19 @@ app.get('/api/sessions', authRequired, (req, res) => {
 // l'athlète). Partagé avec les endpoints de séance créée/éditée par le coach ci-dessous.
 const VALID_EX_STYLES = ['SUPERSET', 'TRISET', 'ABDOS', 'CARDIO'];
 
+// Exercice unilatéral : marqué comme tel OU « unilatéral » dans le nom (même règle que l'appli, isUnilateralEx). Sans ça,
+// une séance enregistrée sans le marquage (ancienne version de l'appli en cache, import, correction) perdait les reps
+// par côté : le récap affichait « G0 D0 » à côté d'un volume calculé sur le total.
+function isUnilateralExercise(e) {
+  if (!e) return false;
+  if (e.unilateral) return true;
+  return /UNILAT/.test(String(e.name || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+}
+// reps = somme G + D quand les deux côtés sont renseignés (le volume et les stats lisent `reps`).
+function unilateralTotal(repsL, repsR, reps) {
+  return repsL + repsR > 0 ? repsL + repsR : reps;
+}
+
 // Sanitize un exercice pour les séances créées/éditées par le coach (POST .../sessions et PATCH
 // .../sessions/:id) — factorisé pour que les deux endpoints restent en phase. Accepte les DEUX
 // systèmes de tag qui coexistent selon l'origine de l'exercice : groupType+groupId (créé en
@@ -2307,12 +2320,13 @@ function sanitizeCoachExercise(e) {
     ...(e.repsStr ? { repsStr: String(e.repsStr).slice(0, 20) } : {}),
     // Exercice unilatéral (un bras/une jambe à la fois) : chaque série porte alors un côté
     // (G/D) pour distinguer les répétitions par membre plutôt qu'un total agrégé.
-    ...(e.unilateral ? { unilateral: true } : {}),
+    ...(isUnilateralExercise(e) ? { unilateral: true } : {}),
     ...(!isCardio && e.restSeconds ? { restSeconds: Math.max(0, Math.min(1200, parseInt(e.restSeconds) || 0)) } : {}),
     ...(!isCardio && e.holdSeconds ? { holdSeconds: Math.max(0, Math.min(600, parseInt(e.holdSeconds) || 0)) } : {}),
     sets: (e.sets || []).map(s => {
-      const repsL = e.unilateral ? Math.max(0, Math.min(200, parseInt(s.repsL) || 0)) : 0;
-      const repsR = e.unilateral ? Math.max(0, Math.min(200, parseInt(s.repsR) || 0)) : 0;
+      const uniEx = isUnilateralExercise(e);
+      const repsL = uniEx ? Math.max(0, Math.min(200, parseInt(s.repsL) || 0)) : 0;
+      const repsR = uniEx ? Math.max(0, Math.min(200, parseInt(s.repsR) || 0)) : 0;
       // Une séance créée/importée/corrigée par le coach représente un travail RÉALISÉ, pas un
       // template : chaque série renseignée (charge, reps, ou G/D en unilatéral) doit compter comme
       // « faite » (done:true), sinon toutes les surfaces qui filtrent sur `done` (récap, stats,
@@ -2321,11 +2335,11 @@ function sanitizeCoachExercise(e) {
       // données saisies ; une série totalement vide (placeholder) reste non faite.
       const logged = s.done === true || (+s.reps || 0) > 0 || (+s.weight || 0) > 0 || repsL > 0 || repsR > 0 || (isCardio && (+s.distance || 0) > 0);
       return {
-        weight: +s.weight || 0, reps: +s.reps || 0, rest: +s.rest || 0,
+        weight: +s.weight || 0, reps: uniEx ? unilateralTotal(repsL, repsR, +s.reps || 0) : (+s.reps || 0), rest: +s.rest || 0,
         // Unilatéral : G et D se renseignent sur la MÊME série (pas deux séries distinctes) —
         // reps ci-dessus reste la somme des deux, pour que le volume/les stats existants
         // continuent de fonctionner sans rien changer ailleurs.
-        ...(e.unilateral ? { repsL, repsR } : {}),
+        ...(uniEx ? { repsL, repsR } : {}),
         // Drop set : rang du palier dans la série (0 = départ, 1 = drop 1…).
         ...(e.dropSet && (+s.dropStep || 0) >= 0 ? { dropStep: Math.max(0, Math.min(9, parseInt(s.dropStep) || 0)) } : {}),
         ...(logged ? { done: true } : {}),
@@ -2393,7 +2407,7 @@ app.post('/api/sessions', authRequired, accessActive, (req, res) => {
       ...(ex.repsStr ? { repsStr: String(ex.repsStr).slice(0, 20) } : {}),
       // Exercice unilatéral (un bras/une jambe à la fois) : chaque série porte alors un côté
       // (G/D) pour distinguer les répétitions par membre plutôt qu'un total agrégé.
-      ...(ex.unilateral ? { unilateral: true } : {}),
+      ...(isUnilateralExercise(ex) ? { unilateral: true } : {}),
       // Drop set (série dégressive) : chaque palier porte son rang (dropStep) — voir sanitizeCoachExercise.
       ...(ex.dropSet ? { dropSet: true } : {}),
       // Champs cardio conservés en texte libre (pas coercés en nombre) : une plage Excel type
@@ -2411,13 +2425,15 @@ app.post('/api/sessions', authRequired, accessActive, (req, res) => {
       ...(style !== 'CARDIO' && ex.holdSeconds ? { holdSeconds: Math.max(0, Math.min(600, parseInt(ex.holdSeconds) || 0)) } : {}),
       sets: (Array.isArray(ex.sets) ? ex.sets : []).slice(0, 30).map(s => ({
         weight: Math.max(0, Math.min(1000, parseFloat(s.weight) || 0)),
-        reps: Math.max(0, Math.min(200, parseInt(s.reps) || 0)),
+        reps: isUnilateralExercise(ex)
+          ? Math.max(0, Math.min(400, unilateralTotal(Math.max(0, Math.min(200, parseInt(s.repsL) || 0)), Math.max(0, Math.min(200, parseInt(s.repsR) || 0)), parseInt(s.reps) || 0)))
+          : Math.max(0, Math.min(200, parseInt(s.reps) || 0)),
         done: !!s.done,
         // Cardio : distance RÉALISÉE (m) de la série — repère de progression (SKIERG, rameur…).
         ...(style === 'CARDIO' && (+s.distance || 0) > 0 ? { distance: Math.max(0, Math.min(100000, Math.round(+s.distance) || 0)) } : {}),
         // Unilatéral : G et D se renseignent sur la MÊME série — reps ci-dessus reste la somme
         // des deux, pour que le volume/les stats existants continuent de fonctionner tels quels.
-        ...(ex.unilateral ? { repsL: Math.max(0, Math.min(200, parseInt(s.repsL) || 0)), repsR: Math.max(0, Math.min(200, parseInt(s.repsR) || 0)) } : {}),
+        ...(isUnilateralExercise(ex) ? { repsL: Math.max(0, Math.min(200, parseInt(s.repsL) || 0)), repsR: Math.max(0, Math.min(200, parseInt(s.repsR) || 0)) } : {}),
         ...(ex.dropSet ? { dropStep: Math.max(0, Math.min(9, parseInt(s.dropStep) || 0)) } : {}),
         note: s.note ? String(s.note).slice(0, 200) : undefined,
       })),
