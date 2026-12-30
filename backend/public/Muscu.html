@@ -882,6 +882,11 @@ function isAssistedName(name) {
 function isAssistedEx(ex) {
   return !!(ex && (ex.assisted || isAssistedName(ex.name)));
 }
+// Une série d'exercice unilatéral s'affiche en G/D seulement si des reps par côté ont été saisies ; saisie en « total »
+// (reps sans repsL/repsR) → on affiche ce total, jamais « G0 D0 » à côté d'un volume calculé sur ce total.
+function showsSplitLR(ex, s) {
+  return isUnilateralEx(ex) && !!(s && ((s.repsL || 0) > 0 || (s.repsR || 0) > 0 || !(s.reps > 0)));
+}
 // Maintien gauche/droite (gainage latéral…) : UNE série = deux chronos (droit + gauche, même durée).
 // Détecté par le flag posé à l'import OU par le nom (programmes déjà importés / saisie manuelle).
 function isSideHoldEx(ex) {
@@ -8499,7 +8504,7 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
                                     {s.weight>0?<>{s.weight}<span style={{fontSize:9,color:T.textFaint,marginLeft:2}}>kg</span></>:<span style={{color:T.textFaint}}>—</span>}
                                   </div>
                                   <div style={{textAlign:'center',fontSize:isUnilateralEx(ex)?12:14,fontWeight:700,color:T.text,fontVariantNumeric:'tabular-nums'}}>
-                                    {isUnilateralEx(ex)?(<><span style={{color:'#5A8AE0'}}>G{s.repsL||0}</span> <span style={{color:'#5A8AE0'}}>D{s.repsR||0}</span></>):(<>{s.reps||'—'}<span style={{fontSize:9,color:T.textFaint,marginLeft:2}}>reps</span></>)}
+                                    {showsSplitLR(ex,s)?(<><span style={{color:'#5A8AE0'}}>G{s.repsL||0}</span> <span style={{color:'#5A8AE0'}}>D{s.repsR||0}</span></>):(<>{s.reps||'—'}<span style={{fontSize:9,color:T.textFaint,marginLeft:2}}>reps</span></>)}
                                   </div>
                                   <div style={{textAlign:'center',fontSize:11,fontWeight:600,color:T.textDim,fontVariantNumeric:'tabular-nums'}}>
                                     {vol>0?<>{Math.round(vol)}<span style={{fontSize:9,color:T.textFaint,marginLeft:1}}>kg</span></>:'—'}
@@ -13461,14 +13466,14 @@ function CoachSessionModal({s:sProp,athleteId,athleteName,athleteFullName='',ath
                                 </div>
                                 {(e.sets||[]).map((st,si)=>{
                                   // Pour unilatéral : on considère l'atteinte de la cible côté par côté (le plus faible fait foi).
-                                  const repMin=uni?Math.min(st.repsL||0,st.repsR||0):(st.reps||0);
+                                  const repMin=showsSplitLR(e,st)?Math.min(st.repsL||0,st.repsR||0):(st.reps||0);
                                   const c=repColor(repMin);
                                 return(
                                   <div key={si} style={{display:'grid',gridTemplateColumns:'40px 1fr 1fr 1fr',gap:4,padding:'5px 0',borderTop:si>0?'1px solid rgba(255,255,255,0.04)':'none'}}>
                                     <div style={{fontSize:12,color:T.textFaint}}>#{si+1}</div>
                                     <div style={{fontSize:13,fontWeight:600,fontVariantNumeric:'tabular-nums'}}>{st.weight}<span style={{fontSize:10,color:T.textFaint,fontWeight:400}}> kg</span></div>
                                     <div style={{fontSize:uni?11:13,fontWeight:600,fontVariantNumeric:'tabular-nums',color:c}}>
-                                      {uni?(<><span>G{st.repsL||0}</span> <span>D{st.repsR||0}</span></>):(<>{st.reps}<span style={{fontSize:10,color:T.textFaint,fontWeight:400}}> ×</span></>)}
+                                      {showsSplitLR(e,st)?(<><span>G{st.repsL||0}</span> <span>D{st.repsR||0}</span></>):(<>{st.reps}<span style={{fontSize:10,color:T.textFaint,fontWeight:400}}> ×</span></>)}
                                     </div>
                                     <div style={{fontSize:12,color:T.textDim,fontVariantNumeric:'tabular-nums'}}>{Math.round((st.weight||0)*(st.reps||0))}</div>
                                     {st.note&&<div data-testid="recap-ressenti" style={{gridColumn:'1 / -1',fontSize:11,lineHeight:1.4,color:'#E8C98A',padding:'4px 8px',borderRadius:8,background:'rgba(232,201,138,0.08)',borderLeft:'2px solid rgba(232,201,138,0.5)',wordBreak:'break-word'}}>💬 <b>Ressenti</b> · « {st.note} »</div>}
@@ -14516,7 +14521,7 @@ function CoachLiveSessionScreen({athleteId,athleteName,detail,onSaved,onClose,ed
                               <div style={{flex:1,fontSize:12,fontWeight:600}}>
                                 {s.weight>0?<><span>{s.weight}</span><span style={{fontSize:9,color:T.textFaint,marginLeft:2}}>kg</span></>:<span style={{color:T.textFaint,fontSize:10}}>PDC</span>}
                                 <span style={{color:T.textFaint,margin:'0 5px'}}>×</span>
-                                {isUnilateralEx(ex)?(<><span style={{color:'#5A8AE0'}}>G {s.repsL||0}</span><span style={{color:T.textFaint,margin:'0 4px'}}>·</span><span style={{color:'#5A8AE0'}}>D {s.repsR||0}</span></>):(<><span>{s.reps}</span><span style={{fontSize:9,color:T.textFaint,marginLeft:2}}>reps</span></>)}
+                                {showsSplitLR(ex,s)?(<><span style={{color:'#5A8AE0'}}>G {s.repsL||0}</span><span style={{color:T.textFaint,margin:'0 4px'}}>·</span><span style={{color:'#5A8AE0'}}>D {s.repsR||0}</span></>):(<><span>{s.reps}</span><span style={{fontSize:9,color:T.textFaint,marginLeft:2}}>reps</span></>)}
                                 {s.rest>0&&<span style={{fontSize:9,color:T.textFaint,marginLeft:8}}>⏱ {fmtRest(s.rest)}</span>}
                               </div>
                               <Icon name="edit" size={12} stroke={T.textFaint}/>
