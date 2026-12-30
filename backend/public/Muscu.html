@@ -14866,11 +14866,14 @@ function ExerciseVideosModal({onClose}){
   const[progress,setProgress]=React.useState(0);
   const[err,setErr]=React.useState('');
   const[play,setPlay]=React.useState(null);
+  const[aliasFor,setAliasFor]=React.useState(null); // url de la vidéo à laquelle on ajoute un nom
+  const[aliasText,setAliasText]=React.useState('');
+  const splitNames=t=>String(t||'').split(/[;\n]/).map(x=>x.trim()).filter(Boolean);
   const fileRef=React.useRef(null);
   React.useEffect(()=>{apiCall('/api/exercise-videos').then(r=>setVideos(r.videos||{})).catch(()=>setVideos({}));},[]);
   const upload=async f=>{
     if(!f)return;
-    if(!name.trim()){setErr("Écris d'abord le nom de l'exercice.");return;}
+    if(!splitNames(name).length){setErr("Écris d'abord le nom de l'exercice.");return;}
     setBusy(true);setErr('');setProgress(0);
     try{
       if(f.size>100*1024*1024)throw new Error('Vidéo trop lourde ('+Math.round(f.size/1048576)+' Mo, maximum 100 Mo).');
@@ -14888,13 +14891,23 @@ function ExerciseVideosModal({onClose}){
           else reject(new Error('Cloudinary a refusé la vidéo'+(j.error&&j.error.message?' : '+j.error.message:' (code '+x.status+')')+'.'));};
         x.send(fd);
       });
-      const r=await apiCall('/api/coach/exercise-videos',{method:'PUT',body:{name:name.trim(),url:up.url}});
-      setVideos(r.videos||{});setName('');
+      // Plusieurs noms pour la même vidéo : « Tirage vertical serré ; Tirage vertical prise serrée » → une seule vidéo, plusieurs noms.
+      let r=null;
+      for(const nm of splitNames(name))r=await apiCall('/api/coach/exercise-videos',{method:'PUT',body:{name:nm,url:up.url}});
+      setVideos((r&&r.videos)||{});setName('');
     }catch(e){setErr(e&&e.data&&e.data.detail?e.data.detail:(e&&e.message?e.message:'Envoi impossible.'));}
     finally{setBusy(false);if(fileRef.current)fileRef.current.value='';}
   };
   const del=async v=>{try{const r=await apiCall('/api/coach/exercise-videos?name='+encodeURIComponent(v.name),{method:'DELETE'});setVideos(r.videos||{});}catch{}};
-  const list=Object.values(videos||{}).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+  // Une vidéo peut porter plusieurs noms (exercices écrits différemment selon les programmes) : on regroupe par URL.
+  const addAlias=async g=>{
+    const names=splitNames(aliasText);if(!names.length)return;
+    try{let r=null;for(const nm of names)r=await apiCall('/api/coach/exercise-videos',{method:'PUT',body:{name:nm,url:g.url}});setVideos((r&&r.videos)||{});setAliasText('');setAliasFor(null);setErr('');}
+    catch(e){setErr(e&&e.message?e.message:'Ajout impossible.');}
+  };
+  const delAll=async g=>{let r=null;try{for(const v of g.names)r=await apiCall('/api/coach/exercise-videos?name='+encodeURIComponent(v.name),{method:'DELETE'});if(r)setVideos(r.videos||{});}catch{}};
+  const groups=(()=>{const m=new Map();Object.values(videos||{}).forEach(v=>{if(!m.has(v.url))m.set(v.url,{url:v.url,names:[]});m.get(v.url).names.push(v);});
+    const gs=[...m.values()];gs.forEach(g=>g.names.sort((a,b)=>a.name.localeCompare(b.name,'fr')));gs.sort((a,b)=>a.names[0].name.localeCompare(b.names[0].name,'fr'));return gs;})();
   return ReactDOM.createPortal(
     <div data-testid="exvideos-modal" role="dialog" aria-modal="true" style={{position:'fixed',inset:0,zIndex:9000,background:'rgba(0,0,0,0.7)',display:'flex',alignItems:'flex-end',justifyContent:'center'}} onClick={onClose}>
       <div onClick={e=>e.stopPropagation()} style={{width:'100%',maxWidth:520,maxHeight:'88vh',overflowY:'auto',background:'#13131e',borderRadius:'20px 20px 0 0',border:'1px solid rgba(255,255,255,0.1)',padding:'18px 16px 26px'}}>
@@ -14903,18 +14916,35 @@ function ExerciseVideosModal({onClose}){
           <button onClick={onClose} aria-label="Fermer" style={{background:'none',border:'none',color:T.textDim,fontSize:22,cursor:'pointer'}}>✕</button>
         </div>
         <div style={{fontSize:12,color:T.textFaint,lineHeight:1.5,marginBottom:14}}>Ajoute une vidéo courte (5 à 15 s, verticale) par exercice. Tes athlètes la voient avec le bouton ▶ pendant la séance. Écris le nom comme dans les programmes (casse et accents ignorés ; « (posture) » ignoré).</div>
-        <input data-testid="exvideo-name" value={name} onChange={e=>setName(e.target.value)} placeholder="Nom de l'exercice (ex : Élévation latérale haltères)" style={{width:'100%',boxSizing:'border-box',height:42,borderRadius:11,border:'1px solid rgba(255,255,255,0.12)',background:'rgba(0,0,0,0.25)',color:T.text,fontSize:14,padding:'0 12px',outline:'none',marginBottom:8}}/>
+        <input data-testid="exvideo-name" value={name} onChange={e=>setName(e.target.value)} placeholder="Nom de l'exercice (plusieurs noms : sépare par « ; »)" style={{width:'100%',boxSizing:'border-box',height:42,borderRadius:11,border:'1px solid rgba(255,255,255,0.12)',background:'rgba(0,0,0,0.25)',color:T.text,fontSize:14,padding:'0 12px',outline:'none',marginBottom:8}}/>
         <input ref={fileRef} data-testid="exvideo-file" type="file" accept="video/*" onChange={e=>upload(e.target.files&&e.target.files[0])} style={{display:'none'}}/>
         <button data-testid="exvideo-add" disabled={busy} onClick={()=>fileRef.current&&fileRef.current.click()} style={{width:'100%',height:44,borderRadius:12,border:'none',background:'linear-gradient(135deg,var(--brand),var(--brand2))',color:'#15110a',fontSize:14,fontWeight:800,cursor:busy?'wait':'pointer',marginBottom:6}}>{busy?('Envoi en cours… '+(progress?progress+' %':'')):'📹 Choisir la vidéo'}</button>
         {err&&<div data-testid="exvideo-err" style={{fontSize:12,color:'#F0A87A',marginBottom:6}}>{err}</div>}
         <div style={{marginTop:12,display:'flex',flexDirection:'column',gap:8}}>
           {videos===null&&<div style={{fontSize:12,color:T.textFaint}}>Chargement…</div>}
-          {videos&&!list.length&&<div style={{fontSize:12,color:T.textFaint}}>Aucune vidéo pour l'instant.</div>}
-          {list.map(v=>(
-            <div key={v.name} data-testid="exvideo-row" style={{display:'flex',alignItems:'center',gap:10,padding:'10px 12px',borderRadius:12,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.08)'}}>
-              <button onClick={()=>setPlay(v)} aria-label={'Voir '+v.name} style={{width:36,height:36,borderRadius:10,border:'none',background:'rgba(var(--brand-rgb),0.18)',color:'#D6BE86',fontSize:14,cursor:'pointer'}}>▶</button>
-              <div style={{flex:1,minWidth:0,fontSize:13,fontWeight:700,overflow:'hidden',textOverflow:'ellipsis'}}>{v.name}</div>
-              <button onClick={()=>del(v)} aria-label={'Supprimer '+v.name} style={{background:'none',border:'none',color:T.textFaint,fontSize:16,cursor:'pointer'}}>🗑</button>
+          {videos&&!groups.length&&<div style={{fontSize:12,color:T.textFaint}}>Aucune vidéo pour l'instant.</div>}
+          {groups.map(g=>(
+            <div key={g.url} data-testid="exvideo-row" style={{padding:'10px 12px',borderRadius:12,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.08)'}}>
+              <div style={{display:'flex',alignItems:'flex-start',gap:10}}>
+                <button onClick={()=>setPlay(g.names[0])} aria-label={'Voir '+g.names[0].name} style={{width:36,height:36,borderRadius:10,border:'none',background:'rgba(var(--brand-rgb),0.18)',color:'#D6BE86',fontSize:14,cursor:'pointer',flexShrink:0}}>▶</button>
+                <div style={{flex:1,minWidth:0,display:'flex',flexWrap:'wrap',gap:6}}>
+                  {g.names.map(v=>(
+                    <span key={v.name} data-testid="exvideo-alias" style={{display:'inline-flex',alignItems:'center',gap:4,padding:'4px 8px',borderRadius:8,background:'rgba(255,255,255,0.07)',fontSize:12,fontWeight:700}}>
+                      {v.name}
+                      {g.names.length>1&&<button onClick={()=>del(v)} aria-label={'Retirer le nom '+v.name} style={{background:'none',border:'none',color:T.textFaint,fontSize:12,cursor:'pointer',padding:0}}>✕</button>}
+                    </span>
+                  ))}
+                </div>
+                <button onClick={()=>delAll(g)} aria-label={'Supprimer la vidéo '+g.names[0].name} style={{background:'none',border:'none',color:T.textFaint,fontSize:16,cursor:'pointer',flexShrink:0}}>🗑</button>
+              </div>
+              {aliasFor===g.url?(
+                <div style={{display:'flex',gap:6,marginTop:8}}>
+                  <input data-testid="exvideo-alias-input" autoFocus value={aliasText} onChange={e=>setAliasText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')addAlias(g);}} placeholder="Autre nom (sépare plusieurs noms par « ; »)" style={{flex:1,minWidth:0,height:36,borderRadius:9,border:'1px solid rgba(255,255,255,0.14)',background:'rgba(255,255,255,0.05)',color:'#fff',padding:'0 10px',fontSize:13}}/>
+                  <button data-testid="exvideo-alias-add" onClick={()=>addAlias(g)} style={{height:36,padding:'0 12px',borderRadius:9,border:'none',background:'rgba(var(--brand-rgb),0.25)',color:'#D6BE86',fontWeight:800,fontSize:12,cursor:'pointer'}}>Ajouter</button>
+                </div>
+              ):(
+                <button data-testid="exvideo-alias-open" onClick={()=>{setAliasFor(g.url);setAliasText('');}} style={{marginTop:8,background:'none',border:'none',color:'#D6BE86',fontSize:12,fontWeight:700,cursor:'pointer',padding:0}}>＋ Autre nom pour le même exercice</button>
+              )}
             </div>
           ))}
         </div>
