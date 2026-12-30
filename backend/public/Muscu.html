@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <meta name="apple-mobile-web-app-title" content="Prime Athl"/>
 <meta name="theme-color" content="#06060a"/>
-<script>try{var _t=localStorage.getItem('prime-theme')||'dark',_r=document.documentElement.style;if(_t==='gta6'){_r.setProperty('--brand','#FF4FB8');_r.setProperty('--brand-bright','#FF8AD2');_r.setProperty('--brand-rgb','255,79,184');_r.setProperty('--brand2','#FF8A3D');}}catch(e){}</script>
+<script>try{var _s=localStorage.getItem('prime-theme'),_o=localStorage.getItem('prime-ny-off'),_d=new Date(),_m=_d.getMonth(),_j=_d.getDate(),_w=(_m===11&&_j===31)||(_m===0&&_j<=2),_y=_m===11?_d.getFullYear()+1:_d.getFullYear(),_t=(_w&&_o!==String(_y))?'nouvelan':(_s||'dark'),_r=document.documentElement.style;if(_t==='nouvelan'){_r.setProperty('--brand','#E8C872');_r.setProperty('--brand-bright','#F6E2A8');_r.setProperty('--brand-rgb','232,200,114');_r.setProperty('--brand2','#9B6FD6');}else if(_t==='gta6'){_r.setProperty('--brand','#FF4FB8');_r.setProperty('--brand-bright','#FF8AD2');_r.setProperty('--brand-rgb','255,79,184');_r.setProperty('--brand2','#FF8A3D');}}catch(e){}</script>
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"/>
 <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png"/>
@@ -161,6 +161,21 @@ const THEMES={
     glassAccentA:'rgba(144,144,196,0.18)',glassAccentB:'rgba(20,20,28,0.6)',
     cardShadow:'0 1px 0 rgba(255,255,255,0.04) inset,0 20px 40px rgba(0,0,0,0.35)',
   },
+  // NOUVEL AN — nuit indigo, or champagne, touches violettes ; confettis + étincelles (NewYearDecor) en surcouche discrète
+  nouvelan:{
+    brand:'#E8C872',brandBright:'#F6E2A8',brandRgb:'232,200,114',brand2:'#9B6FD6',
+    bg:'#07071a',bgRaise:'#0f0f26',border:'rgba(232,200,114,0.12)',
+    text:'#fbf8ee',textDim:'rgba(251,248,238,0.64)',textFaint:'rgba(251,248,238,0.36)',
+    accent:'#E8C872',accentSoft:'rgba(232,200,114,0.14)',accentBright:'#F6E2A8',
+    good:'#4FD9B0',warn:'#F0B85A',danger:'#FF6B7E',
+    macroP:'#E8C872',macroC:'#8E8CF0',macroL:'#F08AB8',
+    radial:'radial-gradient(ellipse at 50% -8%,rgba(232,200,114,0.22) 0%,transparent 50%),radial-gradient(ellipse at 100% 105%,rgba(155,111,214,0.30) 0%,transparent 55%),radial-gradient(ellipse at 0% 80%,rgba(70,80,200,0.16) 0%,transparent 50%),#07071a',
+    cardA:'rgba(20,20,46,0.94)',cardB:'rgba(11,11,30,0.95)',
+    cardAccentA:'rgba(232,200,114,0.13)',cardAccentB:'rgba(16,16,38,0.92)',
+    glassA:'rgba(24,24,54,0.78)',glassB:'rgba(12,12,32,0.80)',
+    glassAccentA:'rgba(232,200,114,0.18)',glassAccentB:'rgba(16,16,40,0.62)',
+    cardShadow:'0 1px 0 rgba(232,200,114,0.08) inset,0 20px 40px rgba(2,2,14,0.55),0 0 26px rgba(155,111,214,0.07)',
+  },
   // GTA VI — coucher de soleil Vice City : bleu-violet → magenta → orange (logo "VI")
   gta6:{
     brand:'#FF4FB8',brandBright:'#FF8AD2',brandRgb:'255,79,184',brand2:'#FF8A3D', // couleur « marque » (éléments historiquement dorés)
@@ -203,12 +218,19 @@ function applyBrandVars(){
 function setAppTheme(name){
   Object.assign(T,THEMES[name]);
   localStorage.setItem('prime-theme',name);
+  // Choix FAIT pendant la fenêtre du Nouvel An : on mémorise de ne plus l'imposer cette année-là.
+  try{if(name==='nouvelan')localStorage.removeItem('prime-ny-off');else if(nyWindow())localStorage.setItem('prime-ny-off',String(nyYear()));}catch(e){}
   document.body.style.background=T.bg;
   applyBrandVars();
   try{const m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',T.bg);}catch(e){}
   if(typeof _themeUpdate==='function')_themeUpdate(n=>n+1);
 }
-function currentThemeName(){let t=null;try{t=localStorage.getItem('prime-theme');}catch(e){}return(t&&THEMES[t])?t:'dark';}
+// Nouvel An du 31 décembre au 2 janvier inclus : le thème festif s'affiche DIRECTEMENT pour tout le monde, sans rien
+// sélectionner (le thème enregistré n'est pas touché : on le retrouve tel quel le 3). Seul un choix FAIT PENDANT la
+// fenêtre dans le sélecteur (drapeau « prime-ny-off » = année affichée) le remplace ; hors fêtes, le thème choisi s'applique.
+function nyWindow(d=new Date()){const m=d.getMonth(),j=d.getDate();return(m===11&&j===31)||(m===0&&j<=2);}
+function nyYear(d=new Date()){return d.getMonth()===11?d.getFullYear()+1:d.getFullYear();}
+function currentThemeName(){let t=null,o=null;try{t=localStorage.getItem('prime-theme');o=localStorage.getItem('prime-ny-off');}catch(e){}if(nyWindow()&&o!==String(nyYear()))return 'nouvelan';return(t&&THEMES[t])?t:'dark';}
 let T={...(THEMES[currentThemeName()]||THEMES.dark)};
 applyBrandVars();
 try{if(document.body)document.body.style.background=T.bg;}catch(e){}
@@ -8564,9 +8586,9 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
       {/* Header */}
       <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',marginBottom:14}}>
         <div style={{flex:1,minWidth:0}}>
-          <div style={{fontSize:11,color:T.textDim,fontWeight:600,letterSpacing:0.4,textTransform:'uppercase'}}>{(()=>{const h=new Date().getHours();return h<18?'Bonjour':'Bonsoir';})()}</div>
+          <div style={{fontSize:11,color:T.textDim,fontWeight:600,letterSpacing:0.4,textTransform:'uppercase'}}>{(()=>{if(currentThemeName()==='nouvelan')return <span className="ny-greet" data-testid="ny-greet">{'Bonne année '+nyYear()}</span>;const h=new Date().getHours();return h<18?'Bonjour':'Bonsoir';})()}</div>
           <div style={{fontSize:28,fontWeight:700,letterSpacing:-0.5,marginTop:2,lineHeight:1.1}}>
-            <HoloText>{profile&&profile.firstName?profile.firstName:'Athlète'}</HoloText> 👋
+            <HoloText>{profile&&profile.firstName?profile.firstName:'Athlète'}</HoloText> {currentThemeName()==='nouvelan'?<span className="ny-toast">🥂</span>:'👋'}
           </div>
         </div>
         <div style={{display:'flex',gap:6,alignItems:'center',flexShrink:0}}>
@@ -19586,6 +19608,66 @@ function AIUniverseScreen({onStartWorkout,authUser}){
   );
 }
 
+// Décor du Nouvel An (thème « nouvelan ») : étincelles dorées en haut, confettis très discrets et un petit feu d'artifice
+// qui éclot de temps en temps. Purement visuel (pointer-events:none), léger (transform/opacity seuls) et coupé si
+// l'utilisateur réduit les animations.
+function NewYearDecor(){
+  // Petites étincelles dorées là où l'on touche l'écran (≈0,7 s, 7 particules, transform/opacity seuls).
+  const[taps,setTaps]=React.useState([]);
+  React.useEffect(()=>{
+    let reduce=false;try{reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
+    if(reduce)return;
+    let n=0;
+    const on=e=>{
+      const id=++n;
+      setTaps(t=>[...t.slice(-5),{id,x:e.clientX,y:e.clientY}]);
+      setTimeout(()=>setTaps(t=>t.filter(k=>k.id!==id)),750);
+    };
+    window.addEventListener('pointerdown',on,{passive:true});
+    return()=>window.removeEventListener('pointerdown',on);
+  },[]);
+  const cols=['#E8C872','#F6E2A8','#C9CBE8','#9B6FD6','#F08AB8','#E8C872'];
+  const bits=Array.from({length:26},(_,i)=>({left:(i*37+9)%100,w:3+(i*5)%4,h:5+(i*3)%6,dur:10+(i*7)%9,delay:-((i*13)%17),drift:((i*19)%50)-25,rot:(i*83)%360,col:cols[i%cols.length],op:0.45+((i*3)%5)/12,round:i%3===0}));
+  const sparks=Array.from({length:14},(_,i)=>({left:3+i*7.1,top:(i*5)%9,s:2+(i%3),dur:1.8+(i%5)*0.5,delay:-(i*0.37)}));
+  const bursts=[{x:'88%',y:'15%',c:'#F6E2A8',d:0},{x:'9%',y:'72%',c:'#F08AB8',d:7}];
+  return(
+    <div aria-hidden="true" data-testid="ny-decor" style={{position:'fixed',inset:0,pointerEvents:'none',zIndex:30,overflow:'hidden'}}>
+      <style>{`
+        @keyframes nyFall{0%{transform:translate3d(0,-6vh,0) rotate(var(--r0))}100%{transform:translate3d(var(--dx),108vh,0) rotate(calc(var(--r0) + 540deg))}}
+        @keyframes nyTwinkle{0%,100%{opacity:.15;transform:scale(.6)}50%{opacity:1;transform:scale(1.15)}}
+        @keyframes nyBurst{0%{transform:scale(.15);opacity:0}10%{opacity:.5}60%{opacity:.3}100%{transform:scale(.7);opacity:0}}
+        @keyframes nyTap{0%{transform:translate(-50%,-50%) scale(.4);opacity:1}100%{transform:translate(calc(-50% + var(--tx)),calc(-50% + var(--ty))) scale(1);opacity:0}}
+        @keyframes nyShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+        @keyframes nyClink{0%,70%,100%{transform:rotate(0)}76%{transform:rotate(-14deg)}84%{transform:rotate(10deg)}92%{transform:rotate(-5deg)}}
+        .ny-greet{background:linear-gradient(90deg,rgba(251,248,238,0.55) 0%,#F6E2A8 22%,#fff 32%,#F6E2A8 42%,rgba(251,248,238,0.55) 65%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent!important;-webkit-text-fill-color:transparent;animation:nyShimmer 5s linear infinite}
+        .ny-toast{display:inline-block;transform-origin:70% 90%;animation:nyClink 3.4s ease-in-out infinite}
+        @media (prefers-reduced-motion:reduce){.ny-bit,.ny-burst,.ny-tap{display:none}.ny-spark{animation:none!important}.ny-greet{animation:none;background:none;-webkit-text-fill-color:currentColor;color:inherit!important}.ny-toast{animation:none}}
+      `}</style>
+      <div style={{position:'absolute',top:0,left:0,right:0,height:44,paddingTop:'env(safe-area-inset-top)'}}>
+        <div style={{position:'absolute',top:0,left:0,right:0,height:44,background:'linear-gradient(180deg,rgba(232,200,114,0.10),transparent)'}}/>
+        {sparks.map((k,i)=>(
+          <span key={i} className="ny-spark" style={{position:'absolute',left:k.left+'%',top:k.top+'px',width:k.s,height:k.s,borderRadius:'50%',background:'#F6E2A8',boxShadow:'0 0 8px 1px rgba(246,226,168,0.9)',animation:`nyTwinkle ${k.dur}s ease-in-out ${k.delay}s infinite`}}/>
+        ))}
+      </div>
+      {bursts.map((b,i)=>(
+        <div key={i} className="ny-burst" data-testid="ny-burst" style={{position:'absolute',left:b.x,top:b.y,width:0,height:0,animation:`nyBurst 3.6s ease-out ${b.d}s infinite`}}>
+          <svg width="150" height="150" viewBox="-75 -75 150 150" style={{position:'absolute',left:-75,top:-75,overflow:'visible'}}>
+            {Array.from({length:16},(_,k)=>{const a=k*Math.PI/8;return <g key={k}><line x1={Math.cos(a)*18} y1={Math.sin(a)*18} x2={Math.cos(a)*(k%2?46:60)} y2={Math.sin(a)*(k%2?46:60)} stroke={b.c} strokeWidth="2" strokeLinecap="round"/><circle cx={Math.cos(a)*(k%2?56:72)} cy={Math.sin(a)*(k%2?56:72)} r="2.2" fill={b.c}/></g>;})}
+          </svg>
+        </div>
+      ))}
+      {taps.map(k=>(
+        <span key={k.id} data-testid="ny-tap" className="ny-tap" style={{position:'absolute',left:k.x,top:k.y,width:0,height:0}}>
+          {Array.from({length:7},(_,i)=>{const a=i*Math.PI*2/7+k.id,r=26+(i%3)*9;return <i key={i} style={{position:'absolute',left:0,top:0,width:i%2?3:4,height:i%2?3:4,borderRadius:'50%',background:cols[i%cols.length],boxShadow:'0 0 6px '+cols[i%cols.length],'--tx':Math.round(Math.cos(a)*r)+'px','--ty':Math.round(Math.sin(a)*r)+'px',animation:'nyTap .7s ease-out forwards'}}/>;})}
+        </span>
+      ))}
+      {bits.map((f,i)=>(
+        <span key={i} className="ny-bit" style={{position:'absolute',top:0,left:f.left+'%',width:f.w,height:f.round?f.w:f.h,borderRadius:f.round?'50%':1,background:f.col,opacity:f.op,'--dx':f.drift+'px','--r0':f.rot+'deg',animation:`nyFall ${f.dur}s linear ${f.delay}s infinite`,willChange:'transform'}}/>
+      ))}
+    </div>
+  );
+}
+
 function ThemePicker(){
   const[cur,setCur]=React.useState(currentThemeName());
   const swatches=[
@@ -19593,6 +19675,7 @@ function ThemePicker(){
     {name:'luxe',  c1:'#0c0c10',c2:'#9090c4',label:'Luxe Gris'},
     {name:'gta6',  c1:'#5C5CEB',c2:'#FF8A3D',via:'#FF4FB8',label:'GTA VI'},
     {name:'light', c1:'#f4f4f2',c2:'#0c0c14',label:'Blanc Noir'},
+    {name:'nouvelan',c1:'#E8C872',c2:'#9B6FD6',via:'#07071a',label:'Nouvel An 🥂'},
   ];
   function pick(name){setAppTheme(name);setCur(name);}
   return(
@@ -21105,7 +21188,7 @@ function MainApp({authUser,onLogout,setUser,authToken}){
   );
 
   if(isMobile){
-    return <div style={{minHeight:'100vh',background:T.radial,color:T.text}}>{inner}</div>;
+    return <div style={{minHeight:'100vh',background:T.radial,color:T.text}}>{currentThemeName()==='nouvelan'&&<NewYearDecor/>}{inner}</div>;
   }
 
   return(
