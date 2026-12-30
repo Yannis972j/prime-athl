@@ -1,5 +1,5 @@
 // Prime Athl — Service Worker
-const CACHE = 'prime-athl-v15'; // v15 : /pdf-brand.js en réseau d'abord (purge l'ancienne copie mise en cache)
+const CACHE = 'prime-athl-v16'; // v16 : le SW ne touche plus aux requêtes cross-origin / non-GET (envoi direct des vidéos vers Cloudinary). v15 : /pdf-brand.js en réseau d'abord
 
 // ── Keep-alive : ping le serveur toutes les 10min pour éviter le cold start Render ──
 const PING_INTERVAL = 10 * 60 * 1000;
@@ -41,6 +41,10 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('fetch', e => {
+  // Requêtes vers un AUTRE domaine (ex. envoi de vidéo vers api.cloudinary.com) ou autres que GET : on ne s'en mêle pas.
+  // Avant, le « cache d'abord » ci-dessous les interceptait et les refaisait depuis le SW, soumis à SA politique de
+  // sécurité (celle de l'époque de son installation) → « Réseau coupé » alors que le réseau allait très bien.
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== self.location.origin) return;
   // API calls : réseau d'abord, pas de cache
   if (e.request.url.includes('/api/')) return;
   // Muscu.html / share.html : toujours réseau (jamais cache) pour avoir la dernière version.

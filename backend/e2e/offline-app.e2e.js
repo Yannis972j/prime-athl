@@ -27,7 +27,7 @@ test('hors ligne : l\'appli s\'ouvre (cache du service worker) en restant connec
   await pg.evaluate(() => navigator.serviceWorker.ready);
   await pg.reload(); await pg.waitForTimeout(1500);
   const cached = await pg.evaluate(async () => { const ks = await caches.keys(); for (const k of ks) { if (await (await caches.open(k)).match('/Muscu.html')) return k; } return null; });
-  assert.match(cached || '', /prime-athl-v15/, 'Muscu.html gardé dans le cache du service worker');
+  assert.match(cached || '', /prime-athl-v16/, 'Muscu.html gardé dans le cache du service worker');
   assert.equal(await pg.evaluate(() => !!navigator.serviceWorker.controller), true, 'page contrôlée par le service worker');
 
   await ctx.setOffline(true);
