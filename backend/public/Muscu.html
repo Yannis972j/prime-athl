@@ -8586,9 +8586,9 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
       {/* Header */}
       <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',marginBottom:14}}>
         <div style={{flex:1,minWidth:0}}>
-          <div style={{fontSize:11,color:T.textDim,fontWeight:600,letterSpacing:0.4,textTransform:'uppercase'}}>{(()=>{if(currentThemeName()==='nouvelan')return 'Bonne année '+nyYear();const h=new Date().getHours();return h<18?'Bonjour':'Bonsoir';})()}</div>
+          <div style={{fontSize:11,color:T.textDim,fontWeight:600,letterSpacing:0.4,textTransform:'uppercase'}}>{(()=>{if(currentThemeName()==='nouvelan')return <span className="ny-greet" data-testid="ny-greet">{'Bonne année '+nyYear()}</span>;const h=new Date().getHours();return h<18?'Bonjour':'Bonsoir';})()}</div>
           <div style={{fontSize:28,fontWeight:700,letterSpacing:-0.5,marginTop:2,lineHeight:1.1}}>
-            <HoloText>{profile&&profile.firstName?profile.firstName:'Athlète'}</HoloText> {currentThemeName()==='nouvelan'?'🥂':'👋'}
+            <HoloText>{profile&&profile.firstName?profile.firstName:'Athlète'}</HoloText> {currentThemeName()==='nouvelan'?<span className="ny-toast">🥂</span>:'👋'}
           </div>
         </div>
         <div style={{display:'flex',gap:6,alignItems:'center',flexShrink:0}}>
@@ -19612,6 +19612,20 @@ function AIUniverseScreen({onStartWorkout,authUser}){
 // qui éclot de temps en temps. Purement visuel (pointer-events:none), léger (transform/opacity seuls) et coupé si
 // l'utilisateur réduit les animations.
 function NewYearDecor(){
+  // Petites étincelles dorées là où l'on touche l'écran (≈0,7 s, 7 particules, transform/opacity seuls).
+  const[taps,setTaps]=React.useState([]);
+  React.useEffect(()=>{
+    let reduce=false;try{reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
+    if(reduce)return;
+    let n=0;
+    const on=e=>{
+      const id=++n;
+      setTaps(t=>[...t.slice(-5),{id,x:e.clientX,y:e.clientY}]);
+      setTimeout(()=>setTaps(t=>t.filter(k=>k.id!==id)),750);
+    };
+    window.addEventListener('pointerdown',on,{passive:true});
+    return()=>window.removeEventListener('pointerdown',on);
+  },[]);
   const cols=['#E8C872','#F6E2A8','#C9CBE8','#9B6FD6','#F08AB8','#E8C872'];
   const bits=Array.from({length:26},(_,i)=>({left:(i*37+9)%100,w:3+(i*5)%4,h:5+(i*3)%6,dur:10+(i*7)%9,delay:-((i*13)%17),drift:((i*19)%50)-25,rot:(i*83)%360,col:cols[i%cols.length],op:0.45+((i*3)%5)/12,round:i%3===0}));
   const sparks=Array.from({length:14},(_,i)=>({left:3+i*7.1,top:(i*5)%9,s:2+(i%3),dur:1.8+(i%5)*0.5,delay:-(i*0.37)}));
@@ -19622,7 +19636,12 @@ function NewYearDecor(){
         @keyframes nyFall{0%{transform:translate3d(0,-6vh,0) rotate(var(--r0))}100%{transform:translate3d(var(--dx),108vh,0) rotate(calc(var(--r0) + 540deg))}}
         @keyframes nyTwinkle{0%,100%{opacity:.15;transform:scale(.6)}50%{opacity:1;transform:scale(1.15)}}
         @keyframes nyBurst{0%{transform:scale(.15);opacity:0}10%{opacity:.5}60%{opacity:.3}100%{transform:scale(.7);opacity:0}}
-        @media (prefers-reduced-motion:reduce){.ny-bit,.ny-burst{display:none}.ny-spark{animation:none!important}}
+        @keyframes nyTap{0%{transform:translate(-50%,-50%) scale(.4);opacity:1}100%{transform:translate(calc(-50% + var(--tx)),calc(-50% + var(--ty))) scale(1);opacity:0}}
+        @keyframes nyShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+        @keyframes nyClink{0%,70%,100%{transform:rotate(0)}76%{transform:rotate(-14deg)}84%{transform:rotate(10deg)}92%{transform:rotate(-5deg)}}
+        .ny-greet{background:linear-gradient(90deg,rgba(251,248,238,0.55) 0%,#F6E2A8 22%,#fff 32%,#F6E2A8 42%,rgba(251,248,238,0.55) 65%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent!important;-webkit-text-fill-color:transparent;animation:nyShimmer 5s linear infinite}
+        .ny-toast{display:inline-block;transform-origin:70% 90%;animation:nyClink 3.4s ease-in-out infinite}
+        @media (prefers-reduced-motion:reduce){.ny-bit,.ny-burst,.ny-tap{display:none}.ny-spark{animation:none!important}.ny-greet{animation:none;background:none;-webkit-text-fill-color:currentColor;color:inherit!important}.ny-toast{animation:none}}
       `}</style>
       <div style={{position:'absolute',top:0,left:0,right:0,height:44,paddingTop:'env(safe-area-inset-top)'}}>
         <div style={{position:'absolute',top:0,left:0,right:0,height:44,background:'linear-gradient(180deg,rgba(232,200,114,0.10),transparent)'}}/>
@@ -19636,6 +19655,11 @@ function NewYearDecor(){
             {Array.from({length:16},(_,k)=>{const a=k*Math.PI/8;return <g key={k}><line x1={Math.cos(a)*18} y1={Math.sin(a)*18} x2={Math.cos(a)*(k%2?46:60)} y2={Math.sin(a)*(k%2?46:60)} stroke={b.c} strokeWidth="2" strokeLinecap="round"/><circle cx={Math.cos(a)*(k%2?56:72)} cy={Math.sin(a)*(k%2?56:72)} r="2.2" fill={b.c}/></g>;})}
           </svg>
         </div>
+      ))}
+      {taps.map(k=>(
+        <span key={k.id} data-testid="ny-tap" className="ny-tap" style={{position:'absolute',left:k.x,top:k.y,width:0,height:0}}>
+          {Array.from({length:7},(_,i)=>{const a=i*Math.PI*2/7+k.id,r=26+(i%3)*9;return <i key={i} style={{position:'absolute',left:0,top:0,width:i%2?3:4,height:i%2?3:4,borderRadius:'50%',background:cols[i%cols.length],boxShadow:'0 0 6px '+cols[i%cols.length],'--tx':Math.round(Math.cos(a)*r)+'px','--ty':Math.round(Math.sin(a)*r)+'px',animation:'nyTap .7s ease-out forwards'}}/>;})}
+        </span>
       ))}
       {bits.map((f,i)=>(
         <span key={i} className="ny-bit" style={{position:'absolute',top:0,left:f.left+'%',width:f.w,height:f.round?f.w:f.h,borderRadius:f.round?'50%':1,background:f.col,opacity:f.op,'--dx':f.drift+'px','--r0':f.rot+'deg',animation:`nyFall ${f.dur}s linear ${f.delay}s infinite`,willChange:'transform'}}/>

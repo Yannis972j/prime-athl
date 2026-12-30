@@ -49,7 +49,31 @@ test('31 déc., SANS rien sélectionner : thème Nouvel An, décor, vœux « Bon
   assert.equal(await brand(pg), GOLD);
   // Le décor ne doit jamais intercepter un tap.
   assert.equal(await pg.locator('[data-testid="ny-decor"]').evaluate(e => getComputedStyle(e).pointerEvents), 'none');
+  assert.equal(await pg.locator('[data-testid="ny-greet"]').count(), 1, 'vœux animés (reflet doré)');
   if (SHOT) await pg.screenshot({ path: `${SHOT}/ny-accueil.png` });
+});
+
+test('toucher l\'écran fait jaillir de petites étincelles qui disparaissent ; le toucher reste utilisable', async () => {
+  const pg = await home(null, '2026-12-31');
+  assert.equal(await pg.locator('[data-testid="ny-tap"]').count(), 0);
+  await pg.touchscreen.tap(200, 500);
+  await pg.waitForTimeout(150);
+  assert.equal(await pg.locator('[data-testid="ny-tap"]').count(), 1, 'étincelles au toucher');
+  assert.equal(await pg.locator('[data-testid="ny-tap"] i').count(), 7);
+  await pg.waitForTimeout(1200);
+  assert.equal(await pg.locator('[data-testid="ny-tap"]').count(), 0, 'elles disparaissent');
+});
+
+test('animations coupées si l\'utilisateur réduit les animations : aucune étincelle au toucher', async () => {
+  const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  await c.clock.install({ time: new Date('2026-12-31T10:00:00') });
+  await c.addInitScript(() => { try { if (sessionStorage.getItem('__s')) return; sessionStorage.setItem('__s', '1'); localStorage.removeItem('prime-theme'); localStorage.removeItem('prime-ny-off'); } catch {} });
+  const pg = await c.newPage(); pg.setDefaultTimeout(8000);
+  await pg.goto(srv.baseUrl + '/Muscu.html');
+  await pg.fill('input[type=email]', 'ny@test.local'); await pg.fill('input[type=password]', PW); await pg.keyboard.press('Enter'); await pg.waitForTimeout(3500);
+  assert.equal(await pg.locator('[data-testid="ny-decor"]').count(), 1);
+  await pg.touchscreen.tap(200, 500); await pg.waitForTimeout(150);
+  assert.equal(await pg.locator('[data-testid="ny-tap"]').count(), 0);
 });
 
 test('1er janv. : toujours « Bonne année 2027 » (l\'année ne retombe pas à 2026)', async () => {
