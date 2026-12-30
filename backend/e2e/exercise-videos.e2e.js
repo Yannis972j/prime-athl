@@ -43,6 +43,20 @@ test('coach : liste des vidéos ; séance : ▶ seulement sur l\'exercice qui en
   assert.equal(await pg.getByTestId('exvideo-row').count(), 2, 'la vidéo envoyée est listée');
   assert.equal(hitUpload, false, 'la vidéo ne passe plus par le serveur');
   await shot('ev-4-apres-envoi.png');
+  // Une vidéo, plusieurs noms : ajout d'un nom équivalent SANS renvoyer la vidéo ; la vidéo reste une seule ligne.
+  const rowTirage = pg.getByTestId('exvideo-row').filter({ hasText: 'Tirage vertical prise supination' });
+  await rowTirage.getByTestId('exvideo-alias-open').click();
+  await pg.getByTestId('exvideo-alias-input').fill('Tirage vertical serré ; Tirage poitrine supination');
+  await pg.getByTestId('exvideo-alias-add').click(); await pg.waitForTimeout(800);
+  assert.equal(await pg.getByTestId('exvideo-row').count(), 2, 'toujours deux vidéos (pas une ligne par nom)');
+  assert.equal(await rowTirage.getByTestId('exvideo-alias').count(), 3, 'trois noms sur la même vidéo');
+  const vids = (await api(srv.baseUrl, 'GET', '/api/exercise-videos', { token: tok })).body.videos;
+  assert.equal(vids['tirage vertical serre'].url, vids['tirage vertical prise supination'].url, 'même fichier, aucun nouvel envoi');
+  await shot('ev-5-noms.png');
+  // Retirer un nom ne supprime pas la vidéo
+  await rowTirage.getByRole('button', { name: /Retirer le nom Tirage poitrine supination/ }).click(); await pg.waitForTimeout(600);
+  assert.equal(await rowTirage.getByTestId('exvideo-alias').count(), 2);
+  assert.equal(await pg.getByTestId('exvideo-row').count(), 2);
   // Refus de Cloudinary : message précis (pas « Failed to fetch »)
   await ctx.unroute('https://api.cloudinary.com/**');
   await ctx.route('https://api.cloudinary.com/**', r => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Invalid video file' } }) }));
