@@ -7810,75 +7810,11 @@ function exportAIProgramPDF(program){
   }).catch(window.paPdfError);
 }
 
-function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onStartWorkout,onEdit,onResume,onEditDay,profile,programMeta,onRefresh,refreshing,history,onRefreshHistory,onDeleteSession,onUpdateSession,onCreate}){
-  const sheetNames=Object.keys(importedPrograms||{});
-  const[activeSheet,setActiveSheet]=React.useState(null);
-  const sheet=activeSheet||sheetNames[sheetNames.length-1]||null;
-  const days=sheet?(importedPrograms[sheet]||{}):{};
-  // Programme en attente (importé pour un mois futur, cf. "Programme prévu") : ses jours doivent
-  // déjà apparaître sur le calendrier à partir de sa date d'activation, sans attendre qu'il
-  // devienne le programme actif — sinon on prévisualise "dans le vide".
-  const scheduledActivateOn=programMeta?.scheduledProgram?.activateOn||null;
-  const scheduledSheetData=programMeta?.scheduledProgram?.data||null;
-  const scheduledDays=scheduledSheetData?(Object.values(scheduledSheetData)[0]||{}):{};
-  const daysForDate=dateStr=>(scheduledActivateOn&&scheduledSheetData&&dateStr>=scheduledActivateOn)?scheduledDays:days;
-  // Semaine de décharge : bascule TOUT le programme (les 5-6 jours) sur les valeurs allégées
-  // importées depuis la feuille "DECHARGE"/"DELOAD" du fichier Excel (cf. parseYannisExcel qui
-  // les a fusionnées en ex.deload sur chaque exercice). Persisté par programme (localStorage),
-  // réversible à tout moment — rien n'est perdu, on ne fait que choisir quel jeu de valeurs
-  // utiliser au moment de démarrer une séance. Vérifie AUSSI le programme programmé (pas
-  // seulement l'actif) : un programme importé via "📅 Programmer" pour une date future — cf.
-  // "Programme prévu" — a bien ses données deload dès l'import, mais ne devient "days" qu'à son
-  // activation ; sans ce 2e check le bouton restait invisible jusque-là.
-  // Le bouton DÉCHARGE s'affiche dès qu'il y a du travail à alléger : soit une feuille DECHARGE
-  // importée (ancien mécanisme, ex.deload), soit — désormais — n'importe quel exercice chargé,
-  // puisque l'app calcule elle-même les 60 % (computeDeload). Marche pour tous les programmes.
-  const hasDeloadIn=obj=>Object.values(obj||{}).some(d=>(d.exercises||[]).some(e=>e.deload||(e.sets||[]).some(s=>(s.weight||0)>0)||/\d/.test(String(e.weightStr||''))));
-  const hasDeload=React.useMemo(()=>hasDeloadIn(days)||hasDeloadIn(scheduledDays),[days,scheduledDays]);
-  const[deloadMode,setDeloadModeState]=React.useState(false);
-  React.useEffect(()=>{
-    try{setDeloadModeState(sheet?localStorage.getItem('pa_deload_'+sheet)==='1':false);}catch{setDeloadModeState(false);}
-  },[sheet]);
-  const toggleDeload=()=>{
-    const next=!deloadMode;
-    setDeloadModeState(next);
-    try{if(sheet)localStorage.setItem('pa_deload_'+sheet,next?'1':'0');}catch{}
-  };
-  // Allègement d'UNE séance du calendrier (décharge ponctuelle / douleurs menstruelles), lié à la
-  // date choisie : changer de jour le remet à zéro. Ignoré si la semaine entière est en décharge.
-  const[dayLight,setDayLight]=React.useState({date:null,mode:null});
-  const dayLightFor=dateStr=>(!deloadMode&&dayLight.date===dateStr)?dayLight.mode:null;
-  // Une seule carte regroupe les 3 allègements (semaine / séance / cycle), exclusifs entre eux.
-  const lightValueFor=dateStr=>deloadMode?'week':dayLightFor(dateStr);
-  const onLightChange=(dateStr,k)=>{
-    if(k==='week'){if(!deloadMode)toggleDeload();setDayLight({date:null,mode:null});}
-    else{if(deloadMode)toggleDeload();setDayLight({date:dateStr,mode:k});}
-  };
-  const movesByTarget=scheduleMoves||{};
-  const suppressedSources=React.useMemo(()=>{
-    const s=new Set();
-    Object.values(movesByTarget).forEach(m=>s.add(m.sourceDate));
-    return s;
-  },[movesByTarget]);
-  const DAY_ORDER=['LUNDI','MARDI','MERCREDI','JEUDI','VENDREDI','SAMEDI','DIMANCHE'];
-  const uid=()=>Math.random().toString(36).slice(2);
-  const fileRef=React.useRef(null);
-  const[importMsg,setImportMsg]=React.useState(null);
-  const[importPreview,setImportPreview]=React.useState(null);
-  const[cancellingSchedule,setCancellingSchedule]=React.useState(false);
-  const cancelScheduledProgram=async()=>{
-    setCancellingSchedule(true);
-    try{await apiCall('/api/my-program/scheduled',{method:'DELETE'});onRefresh&&onRefresh();}
-    catch(e){setImportMsg('✗ '+(e.message||'Erreur'));setTimeout(()=>setImportMsg(null),4000);}
-    setCancellingSchedule(false);
-  };
-
-  // Archives programme
-  const[archives,setArchives]=React.useState([]);
-  const[saveMsg,setSaveMsg]=React.useState(null);
-  const[viewArchive,setViewArchive]=React.useState(null);
-  const[confirmDel,setConfirmDel]=React.useState(null);
-  const[viewHistSession,setViewHistSession]=React.useState(null);
+function HistSessionSheet({session,onClose,history,importedPrograms,profile,onUpdateSession}){
+  // Panneau « Visionner séance » (détail + récap d'une séance déjà validée), partagé entre l'accueil
+  // (programme importé) et « Ma bibliothèque » (programme de la bibliothèque) : même rendu des deux côtés.
+  const[viewHistSession,setViewHistSessionLocal]=React.useState(session);
+  const setViewHistSession=v=>{if(typeof v==='function')setViewHistSessionLocal(v);else if(v===null)onClose&&onClose();else setViewHistSessionLocal(v);};
   // Récap de progression de la séance consultée (vs la dernière séance du même nom) — même helper
   // partagé que la fin de séance et le récap coach, pour que l'athlète retrouve sa comparaison
   // en rouvrant une séance passée depuis son calendrier.
@@ -7924,8 +7860,6 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
     }catch(e){alert('✗ Impossible d\'enregistrer : '+(e.message||e));}
     setSavingHistEdit(false);
   };
-  const[showSaveModal,setShowSaveModal]=React.useState(false);
-  const[saveName,setSaveName]=React.useState('');
   const[shareState,setShareState]=React.useState(null); // null | 'loading' | {url,token} | 'error'
   const[shareCopied,setShareCopied]=React.useState(false);
   const[pdfDownloads,setPdfDownloads]=React.useState(null);
@@ -7960,257 +7894,9 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
     }catch(e){setShareState('error');}
   };
   React.useEffect(()=>{setShareState(null);setShareCopied(false);setPdfDownloads(null);setEditingHist(false);setEditHistExercises(null);},[viewHistSession?.id]);
-
-  // Séances planifiées (via Biblio/Live ou par le coach) — affichées sur ce calendrier
-  const[planned,setPlanned]=React.useState({});
-  const loadPlanned=React.useCallback(()=>{apiCall('/api/planned-sessions').then(r=>setPlanned(r||{})).catch(()=>{});},[]);
-  React.useEffect(()=>{loadPlanned();},[loadPlanned]);
-  const unplanSession=async(date,idx)=>{
-    setPlanned(p=>{const d={...p};d[date]=(d[date]||[]).filter((_,i)=>i!==idx);if(!d[date].length)delete d[date];return d;});
-    try{await apiCall('/api/planned-sessions/'+date+'/'+idx,{method:'DELETE'});}catch(e){}
-  };
-
-  const loadArchives=React.useCallback(async()=>{
-    try{const r=await apiCall('/api/my-program/saved');setArchives(r||[]);}catch{}
-  },[]);
-  React.useEffect(()=>{loadArchives();},[loadArchives]);
-
-  const saveCurrentProgram=async(name)=>{
-    try{
-      await apiCall('/api/my-program/save',{method:'POST',body:{name}});
-      setSaveMsg('✓ Programme sauvegardé');setShowSaveModal(false);setSaveName('');
-      await loadArchives();setTimeout(()=>setSaveMsg(null),3000);
-    }catch(e){setSaveMsg('✗ '+(e.message||e));setTimeout(()=>setSaveMsg(null),3000);}
-  };
-  const openArchive=async(id)=>{
-    try{const r=await apiCall('/api/my-program/saved/'+id);setViewArchive(r);}catch{}
-  };
-  const restoreArchive=async(id,name)=>{
-    if(!confirm(`Utiliser "${name}" comme programme actif ?`))return;
-    try{
-      const r=await apiCall('/api/my-program/saved/'+id);
-      await apiCall('/api/my-program/restore/'+id,{method:'POST'});
-      if(onImportPrograms&&r.data)onImportPrograms(r.data);
-      setSaveMsg('✓ Programme chargé');setViewArchive(null);setTimeout(()=>setSaveMsg(null),3000);
-    }catch(e){setSaveMsg('✗ '+(e.message||e));setTimeout(()=>setSaveMsg(null),3000);}
-  };
-  const deleteArchive=async(id)=>{
-    try{await apiCall('/api/my-program/saved/'+id,{method:'DELETE'});setConfirmDel(null);setViewArchive(null);await loadArchives();}catch{}
-  };
-  const now=new Date();
-  const[calYear,setCalYear]=React.useState(now.getFullYear());
-  const[calMonth,setCalMonth]=React.useState(now.getMonth());
-  const[selectedDay,setSelectedDay]=React.useState(null); // {date, dayName}
-  const[histPick,setHistPick]=React.useState({}); // date → index de la séance affichée (plusieurs séances le même jour)
-
-  // ── Long-press drag to duplicate session ──
-  const[dragSrc,setDragSrc]=React.useState(null);   // {dateStr, dayName, exercises}
-  const[dragOver,setDragOver]=React.useState(null);  // target dateStr
-  const[dragPos,setDragPos]=React.useState({x:0,y:0});
-  const longPressTimer=React.useRef(null);
-  const dragActive=React.useRef(false);
-
-  const calGridRef=React.useRef(null);
-
-  const startLongPress=(e,d,dayName,dateStr,exercises)=>{
-    if(!exercises||exercises.length===0)return;
-    const touch=e.touches[0];
-    setDragPos({x:touch.clientX,y:touch.clientY});
-    longPressTimer.current=setTimeout(()=>{
-      dragActive.current=true;
-      setDragSrc({dateStr,dayName,exercises});
-      if(navigator.vibrate)navigator.vibrate(40);
-    },500);
-  };
-
-  const onDragTouchMove=React.useCallback(e=>{
-    if(!dragActive.current)return;
-    e.preventDefault();
-    const touch=e.touches[0];
-    setDragPos({x:touch.clientX,y:touch.clientY});
-    const el=document.elementFromPoint(touch.clientX,touch.clientY);
-    const cell=el&&el.closest('[data-cal-date]');
-    setDragOver(cell?cell.getAttribute('data-cal-date'):null);
-  },[]);
-
-  const onDragTouchEnd=React.useCallback(async()=>{
-    clearTimeout(longPressTimer.current);
-    if(!dragActive.current){dragActive.current=false;setDragSrc(null);setDragOver(null);return;}
-    dragActive.current=false;
-    const target=dragOver;
-    const src=dragSrc;
-    setDragSrc(null);setDragOver(null);
-    if(!target||!src||target===src.dateStr)return;
-    // Une séance « faite » ne peut pas être datée dans le futur (le serveur la refuserait / la daterait d'aujourd'hui).
-    if(target>ymdKey()){setImportMsg('✗ Impossible de copier vers une date future');setTimeout(()=>setImportMsg(null),3000);return;}
-    // Dupliquer : sauvegarder une session complète à la date cible
-    const cloned={
-      name:src.dayName,
-      muscles:src.exercises[0]?.muscle||'',
-      exercises:src.exercises.map(ex=>({...ex,id:uid(),sets:ex.sets.map(s=>({...s,reps:s.reps||s.target||0,done:true}))})),
-      date:target+'T12:00:00.000Z',
-      duration:0,
-      volume:src.exercises.reduce((t,ex)=>t+ex.sets.reduce((st,s)=>(s.done||true)?st+(s.weight||0)*(s.reps||s.target||0):st,0),0),
-    };
-    try{
-      await apiCall('/api/sessions',{method:'POST',body:cloned});
-      if(onRefreshHistory)onRefreshHistory();
-      setImportMsg(`✓ Séance copiée au ${new Date(target+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'})}`);
-      setTimeout(()=>setImportMsg(null),3000);
-    }catch(e){setImportMsg('✗ Erreur lors de la copie');setTimeout(()=>setImportMsg(null),3000);}
-  },[dragOver,dragSrc,onRefreshHistory]);
-
-  React.useEffect(()=>{
-    if(!dragSrc)return;
-    window.addEventListener('touchmove',onDragTouchMove,{passive:false});
-    window.addEventListener('touchend',onDragTouchEnd);
-    return()=>{
-      window.removeEventListener('touchmove',onDragTouchMove);
-      window.removeEventListener('touchend',onDragTouchEnd);
-    };
-  },[dragSrc,onDragTouchMove,onDragTouchEnd]);
-
-  // Map JS weekday (0=Sun) → programme day name
-  const JS_TO_DAY=['DIMANCHE','LUNDI','MARDI','MERCREDI','JEUDI','VENDREDI','SAMEDI'];
-
-  // Sessions done: set of 'YYYY-MM-DD'
-  const doneDates=React.useMemo(()=>{
-    const s=new Set();
-    (history||[]).forEach(h=>{
-      if(h.date)s.add(ymdKey(new Date(h.date)));
-    });
-    return s;
-  },[history]);
-
-  // Jours où le coach a laissé un feedback (repère bleu dans le calendrier).
-  const feedbackDates=React.useMemo(()=>{
-    const f=new Set();
-    (history||[]).forEach(h=>{if(h&&h.date&&validDate(h.date)&&typeof h.coachFeedback==='string'&&h.coachFeedback.trim())f.add(ymdKey(new Date(h.date)));});
-    return f;
-  },[history]);
-
-  // Jours dont TOUTES les séances faites sont des décharges (une séance normale ce jour-là → couleur « fait »).
-  const deloadDates=React.useMemo(()=>{
-    const non=new Set(),all=new Set();
-    (history||[]).forEach(h=>{if(!h.date)return;const k=ymdKey(new Date(h.date));all.add(k);if(!h.deload)non.add(k);});
-    return new Set([...all].filter(k=>!non.has(k)));
-  },[history]);
-
-  // Build calendar days for current month
-  const calDays=React.useMemo(()=>buildCalDays(calYear,calMonth),[calYear,calMonth]);
-
-  const todayStr=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
-
-  const getDayName=(d)=>{
-    const dow=new Date(calYear,calMonth,d).getDay();
-    return JS_TO_DAY[dow];
-  };
-
-  const prevMonth=()=>{if(calMonth===0){setCalYear(y=>y-1);setCalMonth(11);}else setCalMonth(m=>m-1);setSelectedDay(null);};
-  const nextMonth=()=>{if(calMonth===11){setCalYear(y=>y+1);setCalMonth(0);}else setCalMonth(m=>m+1);setSelectedDay(null);};
-
-  const hasProgress=workout.exercises.some(e=>e.sets.some(s=>s.done));
-  const allDone=workout.exercises.length>0&&workout.exercises.every(e=>e.sets.every(s=>s.done));
-  const inProgress=hasProgress&&!allDone;
-
-  const handleFile=makeHandleProgramExcel(fileRef,onImportPrograms,setImportMsg,setImportPreview,true,onRefresh);
-
-  // Décharge active : remplace poids/reps/repos par le jeu de valeurs allégées de cet exercice
-  // s'il en a un — sinon (exercice absent de la feuille décharge) reste sur les valeurs
-  // normales plutôt que de planter/tout vider. Utilisé à la fois pour démarrer la séance ET pour
-  // l'aperçu du jour sélectionné, pour que l'athlète voie déjà les poids allégés avant de lancer.
-  const applyDeload=ex=>{
-    if(!deloadMode)return ex;
-    // Priorité aux valeurs EXACTES de la feuille DECHARGE (ex.deload) quand une charge y est
-    // renseignée pour cet exercice → tes choix manuels sont respectés tels quels (ex: "PDC" sur
-    // les tractions, un poids gardé volontairement identique, une série en moins…). Repli sur le
-    // calcul auto (60 % du poids normal, arrondi 2,5) UNIQUEMENT là où la feuille ne dit rien
-    // (cellule vide) ou quand le programme n'a pas de feuille DECHARGE du tout.
-    const d=pickDeload(ex);
-    return {...ex,weightStr:d.weightStr,repsStr:d.repsStr,restSeconds:d.restSeconds,holdSeconds:d.holdSeconds,cardio:d.cardio,sets:d.sets};
-  };
-
-  const startDay=(dayName,dateStr)=>{
-    const d=(dateStr?daysForDate(dateStr):days)[dayName];
-    if(!d)return;
-    // Validation rétroactive : si on lance une séance pour un jour DÉJÀ PASSÉ, on la fera enregistrer
-    // à cette date-là (logDate) au lieu d'aujourd'hui — l'athlète/coach peut ainsi logger une séance
-    // oubliée un jour précédent (ex : on est le 5, je valide la séance du 1er).
-    const isPast=dateStr&&dateStr<ymdKey();
-    const light=dayLightFor(dateStr);
-    onStartWorkout({
-      name:sessionTitleFrom(d,dayName),
-      muscles:d.category||'',
-      // La séance hérite du mode décharge actif → le récap saura qu'il ne faut pas pénaliser.
-      ...(deloadMode?{deload:true}:{}),
-      ...(light?{deload:true,lightReason:light==='menstrual'?'menstrual':'session'}:{}),
-      ...(isPast?{logDate:dateStr}:{}),
-      exercises:d.exercises.map(ex=>{
-        const src=lightenExercise(applyDeload(ex),light);
-        return{...src,id:uid(),sets:src.sets.map(s=>({...s,reps:0,done:false}))};
-      }),
-    });
-  };
-
+  if(!viewHistSession)return null;
   return(
-    <div style={{padding:'18px 18px 30px',color:T.text,position:'relative',zIndex:0}}>
-      <LogoWatermark/>
-      <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/octet-stream,*/*" style={{display:'none'}} onChange={handleFile}/>
-      <ImportPreviewModal open={!!importPreview} title="Import du programme" stats={importPreview?.stats} warnings={importPreview?.warnings} allowSchedule={importPreview?.allowSchedule}
-        onClose={()=>setImportPreview(null)} onConfirm={activateOn=>{importPreview.onConfirm(activateOn);setImportPreview(null);}}/>
-
-      {/* BottomSheet : voir une archive */}
-      <BottomSheet open={!!viewArchive} onClose={()=>{setViewArchive(null);setConfirmDel(null);}}>
-        {viewArchive&&(<>
-          <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:14}}>
-            <div>
-              <div style={{fontSize:16,fontWeight:700}}>{viewArchive.name}</div>
-              <div style={{fontSize:11,color:T.textFaint,marginTop:2}}>Sauvegardé le {new Date(viewArchive.savedAt).toLocaleDateString('fr-FR')}</div>
-            </div>
-            <button onClick={()=>{setViewArchive(null);setConfirmDel(null);}} style={{width:32,height:32,borderRadius:10,background:'rgba(255,255,255,0.06)',border:'1px solid rgba(255,255,255,0.1)',color:T.textDim,fontSize:18,cursor:'pointer'}}>×</button>
-          </div>
-          <div style={{display:'flex',gap:8,marginBottom:14}}>
-            <button onClick={()=>restoreArchive(viewArchive.id,viewArchive.name)} style={{flex:1,height:42,borderRadius:12,border:'none',background:'linear-gradient(135deg,var(--brand),var(--brand2))',color:'#fff',fontSize:13,fontWeight:700,cursor:'pointer'}}>📋 Utiliser ce programme</button>
-            <button onClick={()=>setConfirmDel(viewArchive.id)} style={{height:42,padding:'0 14px',borderRadius:12,border:'1px solid rgba(184,80,112,0.3)',background:'rgba(184,80,112,0.08)',color:'#B85070',fontSize:18,cursor:'pointer'}}>🗑</button>
-          </div>
-          {confirmDel===viewArchive.id&&(
-            <ConfirmBanner msg="Supprimer définitivement ?" onConfirm={()=>deleteArchive(viewArchive.id)} onCancel={()=>setConfirmDel(null)}/>
-          )}
-          {Object.entries(viewArchive.data||{}).map(([sheetName,sheetDays])=>(
-            <div key={sheetName} style={{marginBottom:14}}>
-              <div style={{fontSize:11,color:T.accent,fontWeight:700,letterSpacing:0.5,textTransform:'uppercase',marginBottom:8}}>{sheetName}</div>
-              {Object.entries(sheetDays).sort(([a],[b])=>['LUNDI','MARDI','MERCREDI','JEUDI','VENDREDI','SAMEDI','DIMANCHE'].indexOf(a)-['LUNDI','MARDI','MERCREDI','JEUDI','VENDREDI','SAMEDI','DIMANCHE'].indexOf(b)).map(([dayName,d])=>(
-                <div key={dayName} style={{marginBottom:8,padding:12,borderRadius:12,background:'rgba(255,255,255,0.03)',border:'1px solid rgba(255,255,255,0.07)'}}>
-                  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-                    <div style={{fontSize:13,fontWeight:700}}>{dayName}</div>
-                    <div style={{fontSize:10,color:T.textFaint}}>{d.category}</div>
-                  </div>
-                  {(d.exercises||[]).slice(0,4).map((ex,i)=>(
-                    <div key={i} style={{fontSize:11,color:T.textDim,padding:'3px 0',borderTop:i>0?'1px solid rgba(255,255,255,0.04)':'none'}}>
-                      {ex.name} · {plannedVolumeLabel(ex)}{ex.weightStr&&ex.weightStr!=='0'?` · ${ex.weightStr}kg`:''}
-                    </div>
-                  ))}
-                  {(d.exercises||[]).length>4&&<div style={{fontSize:10,color:T.textFaint,marginTop:4}}>+{d.exercises.length-4} exercices</div>}
-                </div>
-              ))}
-            </div>
-          ))}
-        </>)}
-      </BottomSheet>
-
-      {/* BottomSheet : nommer et sauvegarder */}
-      <BottomSheet open={showSaveModal} onClose={()=>setShowSaveModal(false)} center>
-        <div style={{fontSize:16,fontWeight:700,marginBottom:4}}>Sauvegarder ce programme</div>
-        <div style={{fontSize:12,color:T.textFaint,marginBottom:14}}>Donne un nom à cette archive</div>
-        <input value={saveName} onChange={e=>setSaveName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&saveName.trim()&&saveCurrentProgram(saveName.trim())} placeholder="Ex : Bloc force Juin 2026" autoFocus style={{width:'100%',height:42,borderRadius:10,border:'1px solid rgba(255,255,255,0.12)',background:'rgba(255,255,255,0.04)',color:T.text,fontSize:13,padding:'0 12px',outline:'none',marginBottom:14,boxSizing:'border-box'}}/>
-        <div style={{display:'flex',gap:8}}>
-          <button onClick={()=>setShowSaveModal(false)} style={{flex:1,height:40,borderRadius:11,border:'1px solid rgba(255,255,255,0.10)',background:'transparent',color:T.textDim,fontSize:13,fontWeight:600,cursor:'pointer'}}>Annuler</button>
-          <button onClick={()=>saveName.trim()&&saveCurrentProgram(saveName.trim())} disabled={!saveName.trim()} style={{flex:2,height:40,borderRadius:11,border:'none',background:saveName.trim()?'linear-gradient(135deg,var(--brand),var(--brand2))':'rgba(255,255,255,0.05)',color:saveName.trim()?'#fff':T.textFaint,fontSize:13,fontWeight:700,cursor:saveName.trim()?'pointer':'default'}}>Sauvegarder</button>
-        </div>
-      </BottomSheet>
-
-      {/* Panneau détail séance historique — lecture seule */}
-      {viewHistSession&&(
+    <>
         <div style={{position:'fixed',inset:0,zIndex:200,background:'rgba(0,0,0,0.72)',backdropFilter:'blur(10px)',WebkitBackdropFilter:'blur(10px)',display:'flex',flexDirection:'column',justifyContent:'flex-end'}} onClick={()=>setViewHistSession(null)}>
           <div onClick={e=>e.stopPropagation()} style={{background:T.bgRaise,borderRadius:'24px 24px 0 0',border:'1px solid rgba(255,255,255,0.09)',maxHeight:'92vh',display:'flex',flexDirection:'column'}}>
 
@@ -8581,7 +8267,332 @@ function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onS
             )}
           </div>
         </div>
-      )}
+    </>
+  );
+}
+
+function HomeScreen({workout,importedPrograms,onImportPrograms,scheduleMoves,onStartWorkout,onEdit,onResume,onEditDay,profile,programMeta,onRefresh,refreshing,history,onRefreshHistory,onDeleteSession,onUpdateSession,onCreate}){
+  const sheetNames=Object.keys(importedPrograms||{});
+  const[activeSheet,setActiveSheet]=React.useState(null);
+  const sheet=activeSheet||sheetNames[sheetNames.length-1]||null;
+  const days=sheet?(importedPrograms[sheet]||{}):{};
+  // Programme en attente (importé pour un mois futur, cf. "Programme prévu") : ses jours doivent
+  // déjà apparaître sur le calendrier à partir de sa date d'activation, sans attendre qu'il
+  // devienne le programme actif — sinon on prévisualise "dans le vide".
+  const scheduledActivateOn=programMeta?.scheduledProgram?.activateOn||null;
+  const scheduledSheetData=programMeta?.scheduledProgram?.data||null;
+  const scheduledDays=scheduledSheetData?(Object.values(scheduledSheetData)[0]||{}):{};
+  const daysForDate=dateStr=>(scheduledActivateOn&&scheduledSheetData&&dateStr>=scheduledActivateOn)?scheduledDays:days;
+  // Semaine de décharge : bascule TOUT le programme (les 5-6 jours) sur les valeurs allégées
+  // importées depuis la feuille "DECHARGE"/"DELOAD" du fichier Excel (cf. parseYannisExcel qui
+  // les a fusionnées en ex.deload sur chaque exercice). Persisté par programme (localStorage),
+  // réversible à tout moment — rien n'est perdu, on ne fait que choisir quel jeu de valeurs
+  // utiliser au moment de démarrer une séance. Vérifie AUSSI le programme programmé (pas
+  // seulement l'actif) : un programme importé via "📅 Programmer" pour une date future — cf.
+  // "Programme prévu" — a bien ses données deload dès l'import, mais ne devient "days" qu'à son
+  // activation ; sans ce 2e check le bouton restait invisible jusque-là.
+  // Le bouton DÉCHARGE s'affiche dès qu'il y a du travail à alléger : soit une feuille DECHARGE
+  // importée (ancien mécanisme, ex.deload), soit — désormais — n'importe quel exercice chargé,
+  // puisque l'app calcule elle-même les 60 % (computeDeload). Marche pour tous les programmes.
+  const hasDeloadIn=obj=>Object.values(obj||{}).some(d=>(d.exercises||[]).some(e=>e.deload||(e.sets||[]).some(s=>(s.weight||0)>0)||/\d/.test(String(e.weightStr||''))));
+  const hasDeload=React.useMemo(()=>hasDeloadIn(days)||hasDeloadIn(scheduledDays),[days,scheduledDays]);
+  const[deloadMode,setDeloadModeState]=React.useState(false);
+  React.useEffect(()=>{
+    try{setDeloadModeState(sheet?localStorage.getItem('pa_deload_'+sheet)==='1':false);}catch{setDeloadModeState(false);}
+  },[sheet]);
+  const toggleDeload=()=>{
+    const next=!deloadMode;
+    setDeloadModeState(next);
+    try{if(sheet)localStorage.setItem('pa_deload_'+sheet,next?'1':'0');}catch{}
+  };
+  // Allègement d'UNE séance du calendrier (décharge ponctuelle / douleurs menstruelles), lié à la
+  // date choisie : changer de jour le remet à zéro. Ignoré si la semaine entière est en décharge.
+  const[dayLight,setDayLight]=React.useState({date:null,mode:null});
+  const dayLightFor=dateStr=>(!deloadMode&&dayLight.date===dateStr)?dayLight.mode:null;
+  // Une seule carte regroupe les 3 allègements (semaine / séance / cycle), exclusifs entre eux.
+  const lightValueFor=dateStr=>deloadMode?'week':dayLightFor(dateStr);
+  const onLightChange=(dateStr,k)=>{
+    if(k==='week'){if(!deloadMode)toggleDeload();setDayLight({date:null,mode:null});}
+    else{if(deloadMode)toggleDeload();setDayLight({date:dateStr,mode:k});}
+  };
+  const movesByTarget=scheduleMoves||{};
+  const suppressedSources=React.useMemo(()=>{
+    const s=new Set();
+    Object.values(movesByTarget).forEach(m=>s.add(m.sourceDate));
+    return s;
+  },[movesByTarget]);
+  const DAY_ORDER=['LUNDI','MARDI','MERCREDI','JEUDI','VENDREDI','SAMEDI','DIMANCHE'];
+  const uid=()=>Math.random().toString(36).slice(2);
+  const fileRef=React.useRef(null);
+  const[importMsg,setImportMsg]=React.useState(null);
+  const[importPreview,setImportPreview]=React.useState(null);
+  const[cancellingSchedule,setCancellingSchedule]=React.useState(false);
+  const cancelScheduledProgram=async()=>{
+    setCancellingSchedule(true);
+    try{await apiCall('/api/my-program/scheduled',{method:'DELETE'});onRefresh&&onRefresh();}
+    catch(e){setImportMsg('✗ '+(e.message||'Erreur'));setTimeout(()=>setImportMsg(null),4000);}
+    setCancellingSchedule(false);
+  };
+
+  // Archives programme
+  const[archives,setArchives]=React.useState([]);
+  const[saveMsg,setSaveMsg]=React.useState(null);
+  const[viewArchive,setViewArchive]=React.useState(null);
+  const[confirmDel,setConfirmDel]=React.useState(null);
+  const[viewHistSession,setViewHistSession]=React.useState(null);
+  const[showSaveModal,setShowSaveModal]=React.useState(false);
+  const[saveName,setSaveName]=React.useState('');
+
+  // Séances planifiées (via Biblio/Live ou par le coach) — affichées sur ce calendrier
+  const[planned,setPlanned]=React.useState({});
+  const loadPlanned=React.useCallback(()=>{apiCall('/api/planned-sessions').then(r=>setPlanned(r||{})).catch(()=>{});},[]);
+  React.useEffect(()=>{loadPlanned();},[loadPlanned]);
+  const unplanSession=async(date,idx)=>{
+    setPlanned(p=>{const d={...p};d[date]=(d[date]||[]).filter((_,i)=>i!==idx);if(!d[date].length)delete d[date];return d;});
+    try{await apiCall('/api/planned-sessions/'+date+'/'+idx,{method:'DELETE'});}catch(e){}
+  };
+
+  const loadArchives=React.useCallback(async()=>{
+    try{const r=await apiCall('/api/my-program/saved');setArchives(r||[]);}catch{}
+  },[]);
+  React.useEffect(()=>{loadArchives();},[loadArchives]);
+
+  const saveCurrentProgram=async(name)=>{
+    try{
+      await apiCall('/api/my-program/save',{method:'POST',body:{name}});
+      setSaveMsg('✓ Programme sauvegardé');setShowSaveModal(false);setSaveName('');
+      await loadArchives();setTimeout(()=>setSaveMsg(null),3000);
+    }catch(e){setSaveMsg('✗ '+(e.message||e));setTimeout(()=>setSaveMsg(null),3000);}
+  };
+  const openArchive=async(id)=>{
+    try{const r=await apiCall('/api/my-program/saved/'+id);setViewArchive(r);}catch{}
+  };
+  const restoreArchive=async(id,name)=>{
+    if(!confirm(`Utiliser "${name}" comme programme actif ?`))return;
+    try{
+      const r=await apiCall('/api/my-program/saved/'+id);
+      await apiCall('/api/my-program/restore/'+id,{method:'POST'});
+      if(onImportPrograms&&r.data)onImportPrograms(r.data);
+      setSaveMsg('✓ Programme chargé');setViewArchive(null);setTimeout(()=>setSaveMsg(null),3000);
+    }catch(e){setSaveMsg('✗ '+(e.message||e));setTimeout(()=>setSaveMsg(null),3000);}
+  };
+  const deleteArchive=async(id)=>{
+    try{await apiCall('/api/my-program/saved/'+id,{method:'DELETE'});setConfirmDel(null);setViewArchive(null);await loadArchives();}catch{}
+  };
+  const now=new Date();
+  const[calYear,setCalYear]=React.useState(now.getFullYear());
+  const[calMonth,setCalMonth]=React.useState(now.getMonth());
+  const[selectedDay,setSelectedDay]=React.useState(null); // {date, dayName}
+  const[histPick,setHistPick]=React.useState({}); // date → index de la séance affichée (plusieurs séances le même jour)
+
+  // ── Long-press drag to duplicate session ──
+  const[dragSrc,setDragSrc]=React.useState(null);   // {dateStr, dayName, exercises}
+  const[dragOver,setDragOver]=React.useState(null);  // target dateStr
+  const[dragPos,setDragPos]=React.useState({x:0,y:0});
+  const longPressTimer=React.useRef(null);
+  const dragActive=React.useRef(false);
+
+  const calGridRef=React.useRef(null);
+
+  const startLongPress=(e,d,dayName,dateStr,exercises)=>{
+    if(!exercises||exercises.length===0)return;
+    const touch=e.touches[0];
+    setDragPos({x:touch.clientX,y:touch.clientY});
+    longPressTimer.current=setTimeout(()=>{
+      dragActive.current=true;
+      setDragSrc({dateStr,dayName,exercises});
+      if(navigator.vibrate)navigator.vibrate(40);
+    },500);
+  };
+
+  const onDragTouchMove=React.useCallback(e=>{
+    if(!dragActive.current)return;
+    e.preventDefault();
+    const touch=e.touches[0];
+    setDragPos({x:touch.clientX,y:touch.clientY});
+    const el=document.elementFromPoint(touch.clientX,touch.clientY);
+    const cell=el&&el.closest('[data-cal-date]');
+    setDragOver(cell?cell.getAttribute('data-cal-date'):null);
+  },[]);
+
+  const onDragTouchEnd=React.useCallback(async()=>{
+    clearTimeout(longPressTimer.current);
+    if(!dragActive.current){dragActive.current=false;setDragSrc(null);setDragOver(null);return;}
+    dragActive.current=false;
+    const target=dragOver;
+    const src=dragSrc;
+    setDragSrc(null);setDragOver(null);
+    if(!target||!src||target===src.dateStr)return;
+    // Une séance « faite » ne peut pas être datée dans le futur (le serveur la refuserait / la daterait d'aujourd'hui).
+    if(target>ymdKey()){setImportMsg('✗ Impossible de copier vers une date future');setTimeout(()=>setImportMsg(null),3000);return;}
+    // Dupliquer : sauvegarder une session complète à la date cible
+    const cloned={
+      name:src.dayName,
+      muscles:src.exercises[0]?.muscle||'',
+      exercises:src.exercises.map(ex=>({...ex,id:uid(),sets:ex.sets.map(s=>({...s,reps:s.reps||s.target||0,done:true}))})),
+      date:target+'T12:00:00.000Z',
+      duration:0,
+      volume:src.exercises.reduce((t,ex)=>t+ex.sets.reduce((st,s)=>(s.done||true)?st+(s.weight||0)*(s.reps||s.target||0):st,0),0),
+    };
+    try{
+      await apiCall('/api/sessions',{method:'POST',body:cloned});
+      if(onRefreshHistory)onRefreshHistory();
+      setImportMsg(`✓ Séance copiée au ${new Date(target+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'})}`);
+      setTimeout(()=>setImportMsg(null),3000);
+    }catch(e){setImportMsg('✗ Erreur lors de la copie');setTimeout(()=>setImportMsg(null),3000);}
+  },[dragOver,dragSrc,onRefreshHistory]);
+
+  React.useEffect(()=>{
+    if(!dragSrc)return;
+    window.addEventListener('touchmove',onDragTouchMove,{passive:false});
+    window.addEventListener('touchend',onDragTouchEnd);
+    return()=>{
+      window.removeEventListener('touchmove',onDragTouchMove);
+      window.removeEventListener('touchend',onDragTouchEnd);
+    };
+  },[dragSrc,onDragTouchMove,onDragTouchEnd]);
+
+  // Map JS weekday (0=Sun) → programme day name
+  const JS_TO_DAY=['DIMANCHE','LUNDI','MARDI','MERCREDI','JEUDI','VENDREDI','SAMEDI'];
+
+  // Sessions done: set of 'YYYY-MM-DD'
+  const doneDates=React.useMemo(()=>{
+    const s=new Set();
+    (history||[]).forEach(h=>{
+      if(h.date)s.add(ymdKey(new Date(h.date)));
+    });
+    return s;
+  },[history]);
+
+  // Jours où le coach a laissé un feedback (repère bleu dans le calendrier).
+  const feedbackDates=React.useMemo(()=>{
+    const f=new Set();
+    (history||[]).forEach(h=>{if(h&&h.date&&validDate(h.date)&&typeof h.coachFeedback==='string'&&h.coachFeedback.trim())f.add(ymdKey(new Date(h.date)));});
+    return f;
+  },[history]);
+
+  // Jours dont TOUTES les séances faites sont des décharges (une séance normale ce jour-là → couleur « fait »).
+  const deloadDates=React.useMemo(()=>{
+    const non=new Set(),all=new Set();
+    (history||[]).forEach(h=>{if(!h.date)return;const k=ymdKey(new Date(h.date));all.add(k);if(!h.deload)non.add(k);});
+    return new Set([...all].filter(k=>!non.has(k)));
+  },[history]);
+
+  // Build calendar days for current month
+  const calDays=React.useMemo(()=>buildCalDays(calYear,calMonth),[calYear,calMonth]);
+
+  const todayStr=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+
+  const getDayName=(d)=>{
+    const dow=new Date(calYear,calMonth,d).getDay();
+    return JS_TO_DAY[dow];
+  };
+
+  const prevMonth=()=>{if(calMonth===0){setCalYear(y=>y-1);setCalMonth(11);}else setCalMonth(m=>m-1);setSelectedDay(null);};
+  const nextMonth=()=>{if(calMonth===11){setCalYear(y=>y+1);setCalMonth(0);}else setCalMonth(m=>m+1);setSelectedDay(null);};
+
+  const hasProgress=workout.exercises.some(e=>e.sets.some(s=>s.done));
+  const allDone=workout.exercises.length>0&&workout.exercises.every(e=>e.sets.every(s=>s.done));
+  const inProgress=hasProgress&&!allDone;
+
+  const handleFile=makeHandleProgramExcel(fileRef,onImportPrograms,setImportMsg,setImportPreview,true,onRefresh);
+
+  // Décharge active : remplace poids/reps/repos par le jeu de valeurs allégées de cet exercice
+  // s'il en a un — sinon (exercice absent de la feuille décharge) reste sur les valeurs
+  // normales plutôt que de planter/tout vider. Utilisé à la fois pour démarrer la séance ET pour
+  // l'aperçu du jour sélectionné, pour que l'athlète voie déjà les poids allégés avant de lancer.
+  const applyDeload=ex=>{
+    if(!deloadMode)return ex;
+    // Priorité aux valeurs EXACTES de la feuille DECHARGE (ex.deload) quand une charge y est
+    // renseignée pour cet exercice → tes choix manuels sont respectés tels quels (ex: "PDC" sur
+    // les tractions, un poids gardé volontairement identique, une série en moins…). Repli sur le
+    // calcul auto (60 % du poids normal, arrondi 2,5) UNIQUEMENT là où la feuille ne dit rien
+    // (cellule vide) ou quand le programme n'a pas de feuille DECHARGE du tout.
+    const d=pickDeload(ex);
+    return {...ex,weightStr:d.weightStr,repsStr:d.repsStr,restSeconds:d.restSeconds,holdSeconds:d.holdSeconds,cardio:d.cardio,sets:d.sets};
+  };
+
+  const startDay=(dayName,dateStr)=>{
+    const d=(dateStr?daysForDate(dateStr):days)[dayName];
+    if(!d)return;
+    // Validation rétroactive : si on lance une séance pour un jour DÉJÀ PASSÉ, on la fera enregistrer
+    // à cette date-là (logDate) au lieu d'aujourd'hui — l'athlète/coach peut ainsi logger une séance
+    // oubliée un jour précédent (ex : on est le 5, je valide la séance du 1er).
+    const isPast=dateStr&&dateStr<ymdKey();
+    const light=dayLightFor(dateStr);
+    onStartWorkout({
+      name:sessionTitleFrom(d,dayName),
+      muscles:d.category||'',
+      // La séance hérite du mode décharge actif → le récap saura qu'il ne faut pas pénaliser.
+      ...(deloadMode?{deload:true}:{}),
+      ...(light?{deload:true,lightReason:light==='menstrual'?'menstrual':'session'}:{}),
+      ...(isPast?{logDate:dateStr}:{}),
+      exercises:d.exercises.map(ex=>{
+        const src=lightenExercise(applyDeload(ex),light);
+        return{...src,id:uid(),sets:src.sets.map(s=>({...s,reps:0,done:false}))};
+      }),
+    });
+  };
+
+  return(
+    <div style={{padding:'18px 18px 30px',color:T.text,position:'relative',zIndex:0}}>
+      <LogoWatermark/>
+      <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/octet-stream,*/*" style={{display:'none'}} onChange={handleFile}/>
+      <ImportPreviewModal open={!!importPreview} title="Import du programme" stats={importPreview?.stats} warnings={importPreview?.warnings} allowSchedule={importPreview?.allowSchedule}
+        onClose={()=>setImportPreview(null)} onConfirm={activateOn=>{importPreview.onConfirm(activateOn);setImportPreview(null);}}/>
+
+      {/* BottomSheet : voir une archive */}
+      <BottomSheet open={!!viewArchive} onClose={()=>{setViewArchive(null);setConfirmDel(null);}}>
+        {viewArchive&&(<>
+          <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:14}}>
+            <div>
+              <div style={{fontSize:16,fontWeight:700}}>{viewArchive.name}</div>
+              <div style={{fontSize:11,color:T.textFaint,marginTop:2}}>Sauvegardé le {new Date(viewArchive.savedAt).toLocaleDateString('fr-FR')}</div>
+            </div>
+            <button onClick={()=>{setViewArchive(null);setConfirmDel(null);}} style={{width:32,height:32,borderRadius:10,background:'rgba(255,255,255,0.06)',border:'1px solid rgba(255,255,255,0.1)',color:T.textDim,fontSize:18,cursor:'pointer'}}>×</button>
+          </div>
+          <div style={{display:'flex',gap:8,marginBottom:14}}>
+            <button onClick={()=>restoreArchive(viewArchive.id,viewArchive.name)} style={{flex:1,height:42,borderRadius:12,border:'none',background:'linear-gradient(135deg,var(--brand),var(--brand2))',color:'#fff',fontSize:13,fontWeight:700,cursor:'pointer'}}>📋 Utiliser ce programme</button>
+            <button onClick={()=>setConfirmDel(viewArchive.id)} style={{height:42,padding:'0 14px',borderRadius:12,border:'1px solid rgba(184,80,112,0.3)',background:'rgba(184,80,112,0.08)',color:'#B85070',fontSize:18,cursor:'pointer'}}>🗑</button>
+          </div>
+          {confirmDel===viewArchive.id&&(
+            <ConfirmBanner msg="Supprimer définitivement ?" onConfirm={()=>deleteArchive(viewArchive.id)} onCancel={()=>setConfirmDel(null)}/>
+          )}
+          {Object.entries(viewArchive.data||{}).map(([sheetName,sheetDays])=>(
+            <div key={sheetName} style={{marginBottom:14}}>
+              <div style={{fontSize:11,color:T.accent,fontWeight:700,letterSpacing:0.5,textTransform:'uppercase',marginBottom:8}}>{sheetName}</div>
+              {Object.entries(sheetDays).sort(([a],[b])=>['LUNDI','MARDI','MERCREDI','JEUDI','VENDREDI','SAMEDI','DIMANCHE'].indexOf(a)-['LUNDI','MARDI','MERCREDI','JEUDI','VENDREDI','SAMEDI','DIMANCHE'].indexOf(b)).map(([dayName,d])=>(
+                <div key={dayName} style={{marginBottom:8,padding:12,borderRadius:12,background:'rgba(255,255,255,0.03)',border:'1px solid rgba(255,255,255,0.07)'}}>
+                  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
+                    <div style={{fontSize:13,fontWeight:700}}>{dayName}</div>
+                    <div style={{fontSize:10,color:T.textFaint}}>{d.category}</div>
+                  </div>
+                  {(d.exercises||[]).slice(0,4).map((ex,i)=>(
+                    <div key={i} style={{fontSize:11,color:T.textDim,padding:'3px 0',borderTop:i>0?'1px solid rgba(255,255,255,0.04)':'none'}}>
+                      {ex.name} · {plannedVolumeLabel(ex)}{ex.weightStr&&ex.weightStr!=='0'?` · ${ex.weightStr}kg`:''}
+                    </div>
+                  ))}
+                  {(d.exercises||[]).length>4&&<div style={{fontSize:10,color:T.textFaint,marginTop:4}}>+{d.exercises.length-4} exercices</div>}
+                </div>
+              ))}
+            </div>
+          ))}
+        </>)}
+      </BottomSheet>
+
+      {/* BottomSheet : nommer et sauvegarder */}
+      <BottomSheet open={showSaveModal} onClose={()=>setShowSaveModal(false)} center>
+        <div style={{fontSize:16,fontWeight:700,marginBottom:4}}>Sauvegarder ce programme</div>
+        <div style={{fontSize:12,color:T.textFaint,marginBottom:14}}>Donne un nom à cette archive</div>
+        <input value={saveName} onChange={e=>setSaveName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&saveName.trim()&&saveCurrentProgram(saveName.trim())} placeholder="Ex : Bloc force Juin 2026" autoFocus style={{width:'100%',height:42,borderRadius:10,border:'1px solid rgba(255,255,255,0.12)',background:'rgba(255,255,255,0.04)',color:T.text,fontSize:13,padding:'0 12px',outline:'none',marginBottom:14,boxSizing:'border-box'}}/>
+        <div style={{display:'flex',gap:8}}>
+          <button onClick={()=>setShowSaveModal(false)} style={{flex:1,height:40,borderRadius:11,border:'1px solid rgba(255,255,255,0.10)',background:'transparent',color:T.textDim,fontSize:13,fontWeight:600,cursor:'pointer'}}>Annuler</button>
+          <button onClick={()=>saveName.trim()&&saveCurrentProgram(saveName.trim())} disabled={!saveName.trim()} style={{flex:2,height:40,borderRadius:11,border:'none',background:saveName.trim()?'linear-gradient(135deg,var(--brand),var(--brand2))':'rgba(255,255,255,0.05)',color:saveName.trim()?'#fff':T.textFaint,fontSize:13,fontWeight:700,cursor:saveName.trim()?'pointer':'default'}}>Sauvegarder</button>
+        </div>
+      </BottomSheet>
+
+      {/* Panneau détail séance historique — lecture seule (composant partagé HistSessionSheet) */}
+      {viewHistSession&&<HistSessionSheet session={viewHistSession} onClose={()=>setViewHistSession(null)} history={history} importedPrograms={importedPrograms} profile={profile} onUpdateSession={onUpdateSession}/>}
 
       {/* Header */}
       <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',marginBottom:14}}>
@@ -21202,7 +21213,9 @@ function MainApp({authUser,onLogout,setUser,authToken}){
 }
 
 // ── Bibliothèque de séances (partagée par le coach, sans calendrier) ──────────
-function BibliothequeScreen({sessionLibrary,onStartWorkout,history,onDeleteSession,gender}){
+function BibliothequeScreen({sessionLibrary,onStartWorkout,history,onDeleteSession,onUpdateSession,importedPrograms,profile,gender}){
+  // Séance réalisée ouverte depuis le calendrier (même panneau « Visionner séance » que l'accueil).
+  const[viewDone,setViewDone]=React.useState(null);
   // Allègement de LA séance ouverte (décharge ponctuelle / douleurs menstruelles) — remis à zéro
   // à chaque nouvelle séance ouverte : il ne s'applique qu'à la séance en question.
   const[lightMode,setLightMode]=React.useState(null);
@@ -21442,6 +21455,7 @@ function BibliothequeScreen({sessionLibrary,onStartWorkout,history,onDeleteSessi
 
   return(
     <div style={{padding:'18px 18px 90px',color:T.text}}>
+      {viewDone&&<HistSessionSheet key={viewDone.id||viewDone.date} session={viewDone} onClose={()=>setViewDone(null)} history={history} importedPrograms={importedPrograms} profile={profile} onUpdateSession={onUpdateSession}/>}
       <div style={{marginBottom:16}}>
         <div style={{fontSize:11,color:T.textFaint,fontWeight:700,letterSpacing:0.5,textTransform:'uppercase',marginBottom:4}}>Coaching</div>
         <div style={{fontSize:24,fontWeight:800,letterSpacing:-0.5}}>Ma bibliothèque</div>
@@ -21499,11 +21513,16 @@ function BibliothequeScreen({sessionLibrary,onStartWorkout,history,onDeleteSessi
                     <div style={{display:'flex',alignItems:'center',gap:6}}><span style={{fontSize:11,color:T.brand}}>✓</span><span style={{fontSize:13,fontWeight:700}}>{s.name||'Séance'}</span></div>
                     <div style={{fontSize:11,color:T.textDim,marginTop:2}}>{(s.exercises||[]).length} exercice{(s.exercises||[]).length>1?'s':''} · {Math.round(s.totalVolume||0).toLocaleString('fr-FR')} kg</div>
                   </div>
+                  <div style={{display:'flex',gap:6,flexShrink:0,alignItems:'center'}}>
+                  <button data-testid="biblio-view-session" onClick={(e)=>{e.stopPropagation();setViewDone(s);}} style={{height:28,padding:'0 10px',borderRadius:8,border:'1px solid rgba(44,196,160,0.4)',background:'rgba(44,196,160,0.08)',color:T.good,fontSize:11,fontWeight:700,cursor:'pointer',display:'flex',alignItems:'center',gap:5,whiteSpace:'nowrap'}}>
+                    <Icon name="eye" size={12} stroke={T.good}/> Visionner
+                  </button>
                   {onDeleteSession&&s.id&&(
                     <button onClick={(e)=>{e.stopPropagation();if(confirm('Supprimer cette séance de l\'historique ?'))onDeleteSession(s.id,calSel);}} style={{width:28,height:28,borderRadius:8,border:'1px solid rgba(184,80,112,0.3)',background:'rgba(184,80,112,0.08)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
                       <Icon name="trash" size={12} stroke={T.danger}/>
                     </button>
                   )}
+                  </div>
                 </div>
               ))}
               {/* Séances planifiées */}
@@ -21886,7 +21905,7 @@ function ProgrammeTab({onCreate,workout,importedPrograms,onImportPrograms,schedu
           onDeleteSession={onDeleteSession} onUpdateSession={onUpdateSession} onCreate={onCreate}
         />}
         {sub==='live'&&<LiveSessionsView sessions={liveSessions} onStartWorkout={onStartWorkout}/>}
-        {sub==='biblio'&&<BibliothequeScreen sessionLibrary={sessionLibrary} onStartWorkout={w=>{onStartWorkout(w);}} history={history} onDeleteSession={onDeleteSession} gender={profile?.gender||''} />}
+        {sub==='biblio'&&<BibliothequeScreen sessionLibrary={sessionLibrary} onStartWorkout={w=>{onStartWorkout(w);}} history={history} onDeleteSession={onDeleteSession} onUpdateSession={onUpdateSession} importedPrograms={importedPrograms} profile={profile} gender={profile?.gender||''} />}
         {sub==='nutrition'&&<NutritionScreen key={nutriRefreshKey} authToken={authToken} profile={profile} onRefresh={onRefresh} refreshing={refreshing}/>}
       </div>
     </div>
